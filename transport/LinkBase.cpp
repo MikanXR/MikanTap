@@ -19,7 +19,8 @@ namespace
 {
 // The setup payloads that cross the lobby: one character for the kind,
 // then the kind's text.
-//   hello      the link protocol version in decimal, a newline, the display name
+//   hello      the link protocol version in decimal, a newline, the stream
+//              format's name, a newline, the display name
 //   offer      the session description
 //   answer     the session description
 //   candidate  the media id, a newline, the candidate
@@ -354,7 +355,8 @@ void LinkBase::sendSetup(char kind, const std::string& text)
 
 void LinkBase::sendHello()
 {
-	sendSetup(k_setupHello, std::to_string(m_protocolVersion) + "\n" + m_settings.displayName);
+	sendSetup(k_setupHello,
+			  std::to_string(m_protocolVersion) + "\n" + m_settings.streamFormat + "\n" + m_settings.displayName);
 }
 
 void LinkBase::sendReject(const std::string& reason) { sendSetup(k_setupReject, reason); }
@@ -378,7 +380,7 @@ void LinkBase::handlePayload(uint64_t fromMember, const std::string& payload)
 
 		const size_t split= text.find('\n');
 		const std::string versionText= text.substr(0, split);
-		const std::string displayName= split == std::string::npos ? std::string() : text.substr(split + 1);
+		const std::string rest= split == std::string::npos ? std::string() : text.substr(split + 1);
 		const unsigned long peerVersion= std::strtoul(versionText.c_str(), nullptr, 10);
 
 		m_peer= fromMember;
@@ -391,11 +393,24 @@ void LinkBase::handlePayload(uint64_t fromMember, const std::string& payload)
 			return;
 		}
 
+		// The display name comes last, so it may hold anything.
+		const size_t nameSplit= rest.find('\n');
+		const std::string peerFormat= rest.substr(0, nameSplit);
+		const std::string displayName= nameSplit == std::string::npos ? std::string() : rest.substr(nameSplit + 1);
+
+		if (peerFormat != m_settings.streamFormat)
+		{
+			end("the two ends carry different stream formats: this end carries \"" + m_settings.streamFormat
+				+ "\" and the other end \"" + peerFormat + "\"");
+			return;
+		}
+
 		handlePeerHello(displayName);
 		return;
 	}
 
-	// Nothing else means anything until the versions are known to agree.
+	// Nothing else means anything until the versions and the stream formats
+	// are known to agree.
 	if (!m_hasPeerHello)
 	{
 		return;

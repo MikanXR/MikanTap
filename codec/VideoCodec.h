@@ -62,6 +62,9 @@ struct DecodedFrame
 	int height= 0;
 	// The luma plane, width bytes per row with no padding.
 	std::vector<uint8_t> luma;
+	// The chroma plane as NV12 has it: U and V interleaved, width bytes per
+	// row and height / 2 rows, with no padding.
+	std::vector<uint8_t> chroma;
 };
 
 class VideoDecoder

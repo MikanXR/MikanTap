@@ -246,6 +246,11 @@ public:
 			});
 	}
 
+	// Any thread, the media thread inside onFrame among them. The media
+	// thread owns the state this changes, so it only leaves word: the next
+	// frame to arrive finds it, and frames arrive all the time.
+	void requestKeyframe() override { m_isOwnerKeyframeWanted= true; }
+
 	bool sendMessage(const std::string& message) override { return sendOwnerMessage(message); }
 
 	LinkStats getStats() const override
@@ -606,7 +611,7 @@ private:
 			}
 
 			m_isChainIntact= false;
-			requestKeyframe(now);
+			sendKeyframeRequest(now);
 			return;
 		}
 
@@ -625,6 +630,13 @@ private:
 		m_hasSeenFrame= true;
 		m_lastFrameIndex= info.frameIndex;
 
+		// The owner lost its place, so for it the chain is broken here, as
+		// it is after a damaged frame. A keyframe mends it either way.
+		if (m_isOwnerKeyframeWanted.exchange(false))
+		{
+			m_isChainIntact= false;
+		}
+
 		info.isKeyframe= inspectAccessUnit(bytes, size).hasIdr;
 		info.isShowable= !isDamaged && (info.isKeyframe || (m_isChainIntact && missing == 0));
 		m_isChainIntact= info.isShowable;
@@ -640,7 +652,7 @@ private:
 
 		if (!info.isShowable)
 		{
-			requestKeyframe(now);
+			sendKeyframeRequest(now);
 		}
 
 		callOwner(
@@ -653,7 +665,7 @@ private:
 			});
 	}
 
-	void requestKeyframe(int64_t now)
+	void sendKeyframeRequest(int64_t now)
 	{
 		if (m_hasRequestedKeyframe && now - m_lastKeyframeRequestMicros < k_keyframeRequestGapMicros)
 		{
@@ -706,6 +718,8 @@ private:
 	const int m_floorKbps;
 	std::atomic<int> m_targetKbps;
 	std::atomic<uint64_t> m_keyframeRequests{0};
+	// Set by the owner on any thread, taken by the media thread
+	std::atomic<bool> m_isOwnerKeyframeWanted{false};
 	std::atomic<uint64_t> m_framesWithoutArrivalTime{0};
 
 	mutable std::mutex m_frameStatsMutex;

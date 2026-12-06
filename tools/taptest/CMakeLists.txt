@@ -8,6 +8,7 @@ add_executable(taptest
 	TestPattern.cpp
 )
 
+mikantap_set_warnings(taptest)
 target_link_libraries(taptest PRIVATE mikantap_transport)
 
 if(WIN32)

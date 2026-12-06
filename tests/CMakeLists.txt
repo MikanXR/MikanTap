@@ -1,8 +1,10 @@
 # One plain executable for each group of tests, run by CTest. A test returns
-# nonzero when a check fails.
+# nonzero when a check fails. Libraries a test needs beyond the transport
+# follow its name.
 function(mikantap_add_test name)
 	add_executable(${name} ${name}.cpp)
-	target_link_libraries(${name} PRIVATE mikantap_transport)
+	mikantap_set_warnings(${name})
+	target_link_libraries(${name} PRIVATE mikantap_transport ${ARGN})
 
 	if(WIN32)
 		# The prebuilt libdatachannel is a DLL, which has to sit beside the executable.
@@ -22,3 +24,10 @@ mikantap_add_test(test_reorder_buffer)
 mikantap_add_test(test_rate_controller)
 mikantap_add_test(test_relay_frames)
 mikantap_add_test(test_loopback)
+mikantap_add_test(test_rgba_test_picture mikantap_testpicture)
+
+if(WIN32)
+	mikantap_add_test(test_atlas mikantap_codec)
+	# Runs Microsoft's software H.264 encoder and decoder, which Windows carries.
+	mikantap_add_test(test_tap_video mikantap_codec mikantap_testpicture)
+endif()

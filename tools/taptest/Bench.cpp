@@ -303,11 +303,11 @@ int runBench(const Options& options)
 
 		int settledAfter= -1;
 
-		for (int start= stepFrame; start + k_trackingWindowFrames <= totalFrames; start++)
+		for (int windowStart= stepFrame; windowStart + k_trackingWindowFrames <= totalFrames; windowStart++)
 		{
 			size_t bytes= 0;
 
-			for (int index= start; index < start + k_trackingWindowFrames; index++)
+			for (int index= windowStart; index < windowStart + k_trackingWindowFrames; index++)
 			{
 				bytes+= records[size_t(index)].bytes;
 			}
@@ -316,7 +316,7 @@ int runBench(const Options& options)
 
 			if (std::fabs(kbps - double(stepKbps)) <= double(stepKbps) * k_trackingTolerance)
 			{
-				settledAfter= start - stepFrame;
+				settledAfter= windowStart - stepFrame;
 				break;
 			}
 		}

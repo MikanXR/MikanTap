@@ -10,6 +10,7 @@ add_library(mikantap_transport STATIC
 	SenderLink.cpp
 )
 
+mikantap_set_warnings(mikantap_transport)
 target_include_directories(mikantap_transport PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mikantap_transport PUBLIC LibDataChannel::LibDataChannel)
 

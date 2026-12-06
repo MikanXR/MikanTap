@@ -118,7 +118,8 @@ protected:
 	virtual void notifyMessage(const std::string& message)= 0;
 	virtual void handleEntered(const LobbyEntry& entry)= 0;
 	virtual void handleMemberJoined(uint64_t member)= 0;
-	// The other end's hello arrived and its version is this end's.
+	// The other end's hello arrived, and its version and stream format are
+	// this end's.
 	virtual void handlePeerHello(const std::string& displayName)= 0;
 	// Adds this end's media to a peer connection just made.
 	virtual void setupPeerConnection()= 0;

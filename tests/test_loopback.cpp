@@ -25,12 +25,13 @@ constexpr int k_fps= 60;
 constexpr int k_connectTimeoutMs= 20000;
 constexpr int k_endTimeoutMs= 10000;
 
-LinkSettings makeSettings(const std::string& displayName)
+LinkSettings makeSettings(const std::string& displayName, const std::string& streamFormat= std::string())
 {
 	LinkSettings settings;
 
 	settings.useLobbyIceServers= false;
 	settings.displayName= displayName;
+	settings.streamFormat= streamFormat;
 	return settings;
 }
 
@@ -80,6 +81,7 @@ struct Receiver
 	};
 	Answer answer= Answer::accept;
 	std::string rejectReason;
+	std::string streamFormat;
 	std::unique_ptr<ReceiverLink> link;
 
 	void open(InMemorySignalingHub& hub, const ReceiverTestHooks* hooks= nullptr,
@@ -147,8 +149,8 @@ struct Receiver
 			frames.push_back(frame);
 		};
 
-		link= detail::createReceiverLink(hub.createMember(), makeSettings("editor"), std::move(callbacks), hooks,
-										 protocolVersion);
+		link= detail::createReceiverLink(hub.createMember(), makeSettings("editor", streamFormat), std::move(callbacks),
+										 hooks, protocolVersion);
 	}
 
 	std::string waitForLobbyCode()
@@ -180,6 +182,7 @@ struct Sender
 	std::vector<int> targets;
 	std::atomic<bool> isKeyframeNeeded{false};
 	std::atomic<int> keyframeCallbacks{0};
+	std::string streamFormat;
 	std::unique_ptr<SenderLink> link;
 
 	void join(InMemorySignalingHub& hub, const std::string& lobbyCode, uint32_t protocolVersion= k_linkProtocolVersion)
@@ -210,8 +213,8 @@ struct Sender
 			targets.push_back(kbps);
 		};
 
-		link= detail::createSenderLink(hub.createMember(), lobbyCode, makeSettings("tap"), std::move(callbacks),
-									   protocolVersion);
+		link= detail::createSenderLink(hub.createMember(), lobbyCode, makeSettings("tap", streamFormat),
+									   std::move(callbacks), protocolVersion);
 	}
 
 	// Sends frames at the frame rate, the first a keyframe and another
@@ -464,6 +467,120 @@ void testVersionMismatch()
 	CHECK(receiver.states == std::vector<LinkState>{LinkState::ended});
 }
 
+// Two ends that name different stream formats end as two versions do. An
+// empty name is a name like any other, so it matches only an empty name.
+void testStreamFormatMismatch(const std::string& senderFormat, const std::string& receiverFormat)
+{
+	std::printf("stream format mismatch: \"%s\" and \"%s\"\n", senderFormat.c_str(), receiverFormat.c_str());
+
+	InMemorySignalingHub hub;
+	Receiver receiver;
+	Sender sender;
+
+	receiver.streamFormat= receiverFormat;
+	sender.streamFormat= senderFormat;
+	receiver.open(hub);
+	sender.join(hub, receiver.waitForLobbyCode());
+
+	CHECK(waitForState(*sender.link, LinkState::ended, k_endTimeoutMs));
+	CHECK(waitForState(*receiver.link, LinkState::ended, k_endTimeoutMs));
+
+	const std::string senderQuoted= "\"" + senderFormat + "\"";
+	const std::string receiverQuoted= "\"" + receiverFormat + "\"";
+	const std::string senderReason= sender.link->getStats().endReason;
+	const std::string receiverReason= receiver.link->getStats().endReason;
+
+	std::printf("  sender: %s\n  receiver: %s\n", senderReason.c_str(), receiverReason.c_str());
+
+	// Each end quotes both names.
+	CHECK(senderReason.find(senderQuoted) != std::string::npos
+		  && senderReason.find(receiverQuoted) != std::string::npos);
+	CHECK(receiverReason.find(senderQuoted) != std::string::npos
+		  && receiverReason.find(receiverQuoted) != std::string::npos);
+
+	std::lock_guard<std::mutex> lock(receiver.mutex);
+	CHECK(!receiver.isTapWaiting);
+	CHECK(receiver.states == std::vector<LinkState>{LinkState::ended});
+}
+
+// Two ends that name the same stream format connect.
+void testStreamFormatMatch()
+{
+	std::printf("stream format match\n");
+
+	InMemorySignalingHub hub;
+	Receiver receiver;
+	Sender sender;
+
+	receiver.streamFormat= "format-a";
+	sender.streamFormat= "format-a";
+	receiver.open(hub);
+	sender.join(hub, receiver.waitForLobbyCode());
+
+	CHECK(waitForState(*sender.link, LinkState::connected, k_connectTimeoutMs));
+	CHECK(waitForState(*receiver.link, LinkState::connected, k_connectTimeoutMs));
+
+	std::lock_guard<std::mutex> lock(receiver.mutex);
+	CHECK(receiver.tapName == "tap");
+}
+
+// An owner that asks for a keyframe gets one, and every frame from the asking
+// to the keyframe is marked as not to be shown.
+void testOwnerKeyframeRequest()
+{
+	std::printf("keyframe at the owner's request\n");
+
+	InMemorySignalingHub hub;
+	Receiver receiver;
+	Sender sender;
+
+	receiver.open(hub);
+	sender.join(hub, receiver.waitForLobbyCode());
+
+	CHECK(waitForState(*sender.link, LinkState::connected, k_connectTimeoutMs));
+	CHECK(waitForState(*receiver.link, LinkState::connected, k_connectTimeoutMs));
+
+	const uint32_t before= 60;
+	const uint32_t after= 120;
+
+	sender.sendFrames(0, before);
+	CHECK(waitFor([&] { return receiver.frameCount() == before; }, 5000));
+	CHECK(sender.keyframeCallbacks.load() == 0);
+
+	receiver.link->requestKeyframe();
+	sender.sendFrames(before, after);
+	CHECK(waitFor([&] { return receiver.frameCount() == before + after; }, 5000));
+
+	CHECK(sender.keyframeCallbacks.load() >= 1);
+	CHECK(receiver.link->getStats().keyframesRequested >= 1);
+
+	std::lock_guard<std::mutex> lock(receiver.mutex);
+	size_t keyframeAt= 0;
+
+	for (size_t index= before; index < receiver.frames.size(); index++)
+	{
+		if (receiver.frames[index].info.isKeyframe)
+		{
+			keyframeAt= index;
+			break;
+		}
+	}
+
+	std::printf("  asked after frame %u, keyframe at frame %zu\n", before - 1, keyframeAt);
+
+	// The sender hears of the request a frame or more later, so some
+	// frames come before the keyframe, and none of them is to be shown.
+	CHECK(keyframeAt > before);
+
+	for (size_t index= 0; index < receiver.frames.size(); index++)
+	{
+		const bool isHeldBack= index >= before && index < keyframeAt;
+
+		CHECK(receiver.frames[index].info.isShowable == !isHeldBack);
+		CHECK(receiver.frames[index].isIntact);
+	}
+}
+
 void testReject()
 {
 	std::printf("reject\n");
@@ -575,6 +692,10 @@ int main()
 {
 	testConnectAndStream();
 	testVersionMismatch();
+	testStreamFormatMismatch("format-a", "format-b");
+	testStreamFormatMismatch("format-a", "");
+	testStreamFormatMatch();
+	testOwnerKeyframeRequest();
 	testReject();
 	testLossyLink();
 	return finishTests("test_loopback");

@@ -153,6 +153,7 @@ private:
 			// that was encoded.
 			m_width= int(width);
 			m_height= int(height);
+			m_codedHeight= int(height);
 
 			MFVideoArea aperture= {};
 
@@ -236,12 +237,24 @@ private:
 			frame.height= m_height;
 			frame.luma.resize(size_t(m_width) * size_t(m_height));
 
-			if (length >= DWORD(m_stride) * DWORD(m_height))
+			// The chroma plane starts after every coded luma row, shown or not.
+			const int chromaRows= m_height / 2;
+			const size_t chromaStart= size_t(m_stride) * size_t(m_codedHeight);
+
+			frame.chroma.resize(size_t(m_width) * size_t(chromaRows));
+
+			if (size_t(length) >= chromaStart + size_t(m_stride) * size_t(chromaRows))
 			{
 				for (int row= 0; row < m_height; row++)
 				{
 					std::memcpy(frame.luma.data() + size_t(row) * m_width, bytes + size_t(row) * m_stride,
 								size_t(m_width));
+				}
+
+				for (int row= 0; row < chromaRows; row++)
+				{
+					std::memcpy(frame.chroma.data() + size_t(row) * m_width,
+								bytes + chromaStart + size_t(row) * m_stride, size_t(m_width));
 				}
 
 				finished.push_back(std::move(frame));
@@ -254,6 +267,8 @@ private:
 	ComPtr<IMFTransform> m_transform;
 	int m_width= 0;
 	int m_height= 0;
+	// The rows the buffer holds, which can be more than the rows shown
+	int m_codedHeight= 0;
 	int m_stride= 0;
 };
 } // namespace

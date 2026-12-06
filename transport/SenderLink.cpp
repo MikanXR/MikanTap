@@ -146,7 +146,7 @@ private:
 		}
 
 		m_peer= entry.ownerId;
-		sendSetup('H', std::to_string(m_protocolVersion) + "\n" + m_settings.displayName);
+		sendHello();
 	}
 
 	void handleMemberJoined(uint64_t) override {}

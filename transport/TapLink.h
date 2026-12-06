@@ -73,6 +73,10 @@ struct LinkSettings
 	int ceilingKbps= 8000;
 	// A name the other end shows for this one
 	std::string displayName;
+	// What the frames hold, as the layer above the link names it. Both ends
+	// send it while setting up, and two ends that name different formats end
+	// the session with a reason, as two link versions do.
+	std::string streamFormat;
 };
 
 // What the receiving end knows about a frame before it is decoded
@@ -154,6 +158,12 @@ public:
 	// Answers onTapWaiting. reject ends the link with a reason the tap sees.
 	virtual void accept()= 0;
 	virtual void reject(const std::string& reason)= 0;
+
+	// For an owner that lost its place in the stream by its own doing, such as
+	// a decoder that fell behind and skipped frames. The link asks the tap for
+	// a keyframe, no faster than it asks on its own account, and marks frames
+	// as not to be shown until one arrives whole.
+	virtual void requestKeyframe()= 0;
 
 	// False unless the link is connected
 	virtual bool sendMessage(const std::string& message)= 0;

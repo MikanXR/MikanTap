@@ -1,21 +1,36 @@
 # Provides the LibDataChannel::LibDataChannel target.
 #
-# Windows uses the project's prebuilt MSVC package unpacked under deps/libdatachannel,
-# which carries its TLS library inside the DLL. Other platforms build the same tag
-# from source against the system OpenSSL.
+# A project that already has the target keeps its own. Otherwise Windows uses the
+# prebuilt MSVC package, which carries its TLS library inside the DLL: the one at
+# MIKANTAP_LIBDATACHANNEL_DIR when that is set, else the one unpacked under
+# deps/libdatachannel. Other platforms build the same tag from source against the
+# system OpenSSL.
 
 set(MIKANTAP_LIBDATACHANNEL_TAG v0.25.0)
 
+set(MIKANTAP_LIBDATACHANNEL_DIR "" CACHE PATH
+	"The lib/cmake/LibDataChannel folder of a libdatachannel package, in place of the one under deps/")
+
+if(TARGET LibDataChannel::LibDataChannel)
+	return()
+endif()
+
 if(WIN32)
-	file(GLOB _ldc_config_dirs
-		"${CMAKE_SOURCE_DIR}/deps/libdatachannel/*/lib/cmake/LibDataChannel")
+	if(MIKANTAP_LIBDATACHANNEL_DIR)
+		set(LibDataChannel_DIR "${MIKANTAP_LIBDATACHANNEL_DIR}")
+	else()
+		file(GLOB _ldc_config_dirs
+			"${PROJECT_SOURCE_DIR}/deps/libdatachannel/*/lib/cmake/LibDataChannel")
 
-	if(NOT _ldc_config_dirs)
-		message(FATAL_ERROR
-			"Unpack libdatachannel-${MIKANTAP_LIBDATACHANNEL_TAG}-windows-x64.zip into deps/libdatachannel")
+		if(NOT _ldc_config_dirs)
+			message(FATAL_ERROR
+				"Unpack libdatachannel-${MIKANTAP_LIBDATACHANNEL_TAG}-windows-x64.zip into "
+				"${PROJECT_SOURCE_DIR}/deps/libdatachannel (SetupDeps_x64.bat does), "
+				"or set MIKANTAP_LIBDATACHANNEL_DIR")
+		endif()
+
+		list(GET _ldc_config_dirs 0 LibDataChannel_DIR)
 	endif()
-
-	list(GET _ldc_config_dirs 0 LibDataChannel_DIR)
 
 	# The package ships a Release build only.
 	set(CMAKE_MAP_IMPORTED_CONFIG_DEBUG Release)
@@ -23,6 +38,10 @@ if(WIN32)
 	set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL Release)
 
 	find_package(LibDataChannel REQUIRED CONFIG)
+
+	# The libraries name the target in what they pass on to whoever links them,
+	# so a project that takes this one in as a subdirectory has to see it too.
+	set_target_properties(LibDataChannel::LibDataChannel PROPERTIES IMPORTED_GLOBAL TRUE)
 else()
 	include(FetchContent)
 
