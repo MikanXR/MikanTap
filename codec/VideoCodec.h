@@ -1,0 +1,79 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+// The encoder and decoder seams. Each implementation wraps one codec API.
+
+struct EncoderSettings
+{
+	int width= 1920;
+	int height= 1080;
+	int fps= 60;
+	int bitrateKbps= 8000;
+	// How the encoder holds the bitrate: cbr, pcvbr (peak constrained), vbr, or
+	// lowdelay. Not every encoder has every mode.
+	std::string rateMode= "cbr";
+	// Hold the rate control's buffer to this many frames of bitrate, so a
+	// keyframe cannot run far over a normal frame. 0 leaves the encoder's default.
+	int bufferFrames= 0;
+	// Refresh the picture a strip at a time over this many frames, with no
+	// keyframe after the first. 0 uses keyframes. Not every encoder can.
+	int intraRefreshFrames= 0;
+};
+
+struct EncodedFrame
+{
+	uint32_t frameIndex= 0;
+	bool isKeyframe= false;
+	// One Annex B access unit.
+	std::vector<uint8_t> data;
+};
+
+class VideoEncoder
+{
+public:
+	virtual ~VideoEncoder()= default;
+
+	virtual bool open(const EncoderSettings& settings, std::string& error)= 0;
+
+	// Takes effect on a following frame, without restarting the stream.
+	virtual void setBitrate(int kbps)= 0;
+	virtual void requestKeyframe()= 0;
+
+	// Submits one NV12 frame and appends whatever frames are finished. An
+	// encoder that holds frames back delivers them on a later call.
+	virtual bool encode(const uint8_t* nv12, uint32_t frameIndex, std::vector<EncodedFrame>& finished,
+						std::string& error)= 0;
+
+	// The encoder's name and which optional controls it accepted.
+	virtual std::string describe() const= 0;
+};
+
+// name is one of mf-soft, mf-nvidia, mf-amd, mf-intel, nvenc.
+std::unique_ptr<VideoEncoder> createVideoEncoder(const std::string& name, std::string& error);
+
+struct DecodedFrame
+{
+	uint32_t frameIndex= 0;
+	int width= 0;
+	int height= 0;
+	// The luma plane, width bytes per row with no padding.
+	std::vector<uint8_t> luma;
+};
+
+class VideoDecoder
+{
+public:
+	virtual ~VideoDecoder()= default;
+
+	virtual bool open(std::string& error)= 0;
+
+	// Submits one access unit and appends whatever pictures come out.
+	virtual bool decode(const uint8_t* accessUnit, size_t size, uint32_t frameIndex,
+						std::vector<DecodedFrame>& finished, std::string& error)= 0;
+};
+
+std::unique_ptr<VideoDecoder> createVideoDecoder(std::string& error);
