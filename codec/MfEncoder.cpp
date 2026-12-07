@@ -156,7 +156,11 @@ public:
 		VariantInit(&value);
 		value.vt= VT_UI4;
 		value.ulVal= ULONG(kbps) * 1000;
-		m_codecApi->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &value);
+
+		if (FAILED(m_codecApi->SetValue(&CODECAPI_AVEncCommonMeanBitRate, &value)))
+		{
+			m_rateChangesRefused++;
+		}
 
 		if (m_settings.rateMode == "pcvbr")
 		{
@@ -245,7 +249,12 @@ public:
 		return true;
 	}
 
-	std::string describe() const override { return m_name + " [" + m_controls + "]"; }
+	// An encoder can take a rate change and still not follow it, so a count of
+	// zero says only that none was turned away.
+	std::string describe() const override
+	{
+		return m_name + " [" + m_controls + ", " + std::to_string(m_rateChangesRefused) + " rate changes refused]";
+	}
 
 private:
 	bool createTransform(std::string& error)
@@ -616,6 +625,7 @@ private:
 
 	std::string m_name;
 	std::string m_controls;
+	int m_rateChangesRefused= 0;
 };
 } // namespace
 

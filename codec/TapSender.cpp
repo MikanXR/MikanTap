@@ -244,6 +244,12 @@ private:
 			settings.fps= m_settings.fps;
 			settings.bitrateKbps= m_targetKbps.load();
 			settings.bufferFrames= name == "nvenc" ? k_nvencBufferFrames : 0;
+			// AMD's encoder keeps the bitrate it was opened at in constant
+			// bitrate mode, whatever it is asked for later. Peak constrained,
+			// it follows a change within a quarter of a second and its frames
+			// are no larger. The NVIDIA encoder behind Media Foundation is the
+			// other way round, so the mode is chosen for each encoder.
+			settings.rateMode= name == "mf-amd" ? "pcvbr" : "cbr";
 
 			std::string error;
 			std::unique_ptr<VideoEncoder> encoder= createVideoEncoder(name, error);
