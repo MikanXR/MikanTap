@@ -1,6 +1,5 @@
 #pragma once
 
-#include "MikanRpcClient.h"
 #include "SpoutCapture.h"
 #include "TapLink.h"
 
@@ -21,12 +20,11 @@ class TapSender;
 
 // One run of MikanTap: from joining the editor's lobby to closing the link.
 //
-// It owns the link to the editor (a TapSender over a RelaySignaling), the
-// conversation with the editor (a MikanRpcClient), the Spout capture, and one
-// worker thread. The worker does all the work at the frame rate: it captures,
-// sends the picture, and feeds the rpc client what the editor says. The
-// TapSender's callbacks arrive on its own threads, so they only queue what
-// they were told for the worker.
+// It owns the link to the editor (a TapSender over a RelaySignaling), the Spout
+// capture, and one worker thread. The worker does all the work at the frame
+// rate: it captures and sends the picture. Pictures are all the editor is
+// sent. The TapSender's callbacks arrive on its own threads, so they only
+// queue what they were told for the worker.
 //
 // The thread that made the session reads its state through getSnapshot() and
 // getPreview(), and may stop it at any time.
@@ -69,7 +67,6 @@ struct TapSessionSnapshot
 	int pictureWidth= 0;
 	int pictureHeight= 0;
 
-	RpcStatus rpc;
 	CaptureStatus capture;
 };
 
@@ -87,8 +84,7 @@ public:
 	TapSession(const TapSession&)= delete;
 	TapSession& operator=(const TapSession&)= delete;
 
-	// Tells the editor this client is leaving, waits a moment for it to
-	// answer, and closes the link. Blocks until the worker is done.
+	// Closes the link. Blocks until the worker is done.
 	void stop();
 
 	TapSessionSnapshot getSnapshot() const;
@@ -98,32 +94,23 @@ public:
 	bool getPreview(uint64_t& inOutSerial, std::vector<uint8_t>& outPixels, int& outWidth, int& outHeight) const;
 
 private:
-	// What a TapSender callback leaves for the worker
-	struct LinkEvent
-	{
-		bool isStateChange= false;
-		LinkState state= LinkState::waiting;
-		std::string message;
-	};
-
-	void queueLinkEvent(LinkEvent event);
+	void queueLinkState(LinkState state);
 	void runWorker();
-	void handleLinkEvents();
+	void handleLinkStates();
 	void capturePicture();
 	void submitPicture();
-	void shutDownRpc();
 	void updateSnapshot();
 	void updatePreview();
 
 	TapSessionSettings m_settings;
 
-	// Written by the TapSender's threads, read by the worker
+	// The link's state changes, written by the TapSender's threads and read by
+	// the worker
 	std::mutex m_eventMutex;
-	std::deque<LinkEvent> m_linkEvents;
+	std::deque<LinkState> m_linkStates;
 
 	// The worker's own state
 	std::unique_ptr<SpoutCapture> m_capture;
-	std::unique_ptr<MikanRpcClient> m_rpcClient;
 	LinkState m_linkState= LinkState::waiting;
 	bool m_hasConnected= false;
 	std::vector<uint8_t> m_picture;

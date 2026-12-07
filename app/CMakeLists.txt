@@ -1,21 +1,10 @@
 # The MikanTap app: reads a Spout2 sender and sends its pictures to a MikanXR
-# editor, where it appears as a client.
+# editor.
 
 # The single-header JSON library, under thirdparty/. Its warnings are not this
 # project's to fix, so it is included as a system header.
 add_library(mikantap_nlohmann_json INTERFACE)
 target_include_directories(mikantap_nlohmann_json SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/thirdparty/nlohmann_json)
-
-# The messages the app trades with the editor, and the sequence it runs over
-# them. Portable and free of I/O, so the tests build it on its own.
-add_library(mikantap_app_rpc STATIC
-	MikanRpcClient.cpp
-	MikanRpcMessages.cpp
-)
-
-mikantap_set_warnings(mikantap_app_rpc)
-target_include_directories(mikantap_app_rpc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mikantap_app_rpc PRIVATE mikantap_nlohmann_json)
 
 if(NOT MIKANTAP_BUILD_APP OR NOT WIN32)
 	return()
@@ -91,7 +80,6 @@ add_executable(MikanTap
 
 mikantap_set_warnings(MikanTap)
 target_link_libraries(MikanTap PRIVATE
-	mikantap_app_rpc
 	mikantap_codec
 	mikantap_imgui
 	mikantap_nlohmann_json

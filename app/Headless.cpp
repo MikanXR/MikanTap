@@ -53,29 +53,6 @@ void printStatusLine(const TapSessionSnapshot& snapshot)
 					? (snapshot.encoderDescription.empty() ? "not open" : snapshot.encoderDescription.c_str())
 					: snapshot.encoderError.c_str());
 	std::printf(" | picture %dx%d", snapshot.pictureWidth, snapshot.pictureHeight);
-	std::printf(" | editor %s", describeRpcState(snapshot.rpc.state));
-
-	if (snapshot.rpc.cameraId >= 0)
-	{
-		std::printf(", camera %d", snapshot.rpc.cameraId);
-	}
-
-	if (snapshot.rpc.cameraHasNoVideoSource)
-	{
-		std::printf(", the editor's camera has no video source");
-	}
-
-	if (snapshot.rpc.state == RpcState::publishing)
-	{
-		std::printf(", %llu published", (unsigned long long)snapshot.rpc.publishedPictures);
-	}
-
-	if (snapshot.rpc.state == RpcState::failed)
-	{
-		std::printf(" (%s %s: %s)", snapshot.rpc.failedMethod.c_str(), snapshot.rpc.failedResultCode.c_str(),
-					snapshot.rpc.failureText.c_str());
-	}
-
 	std::printf(" | capture %s %dx%d\n", describeCaptureState(snapshot.capture.state), snapshot.capture.width,
 				snapshot.capture.height);
 	std::fflush(stdout);
@@ -121,13 +98,6 @@ int runHeadless(const HeadlessOptions& options)
 			break;
 		}
 
-		if (snapshot.rpc.state == RpcState::failed)
-		{
-			std::printf("the editor sequence failed at %s (%s): %s\n", snapshot.rpc.failedMethod.c_str(),
-						snapshot.rpc.failedResultCode.c_str(), snapshot.rpc.failureText.c_str());
-			result= 2;
-			break;
-		}
 	}
 
 	session.stop();

@@ -8,7 +8,7 @@ This repository holds the libraries that do that, the MikanTap app that a person
 
 - `transport/`: the link library, `mikantap_transport`. A `SenderLink` and a `ReceiverLink` over a relay lobby, carrying H.264 access units one way and messages both ways. Start with `TapLink.h` and `Signaling.h`.
 - `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link.
-- `app/`: the MikanTap app. It reads a Spout2 sender and sends its pictures to an editor, where it appears as a client.
+- `app/`: the MikanTap app. It reads a Spout2 sender and sends its pictures to an editor.
 - `testpicture/`: the RGBA test picture that the tools send and the tests check.
 - `tests/`: the tests, one executable for each group, run by CTest.
 - `tools/taptest/`: measures a link between two machines, and the encoders with no network.
@@ -61,23 +61,23 @@ The app's icon is compiled into `MikanTap.exe` from `icon.ico` in a branding fol
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The tests use no network beyond the machine's own addresses. `test_tap_video` runs the Microsoft software H.264 encoder and decoder, which Windows 10 and 11 carry. `test_rpc_messages` holds the exact text of every message the app sends the editor.
+The tests use no network beyond the machine's own addresses. `test_tap_video` runs the Microsoft software H.264 encoder and decoder, which Windows 10 and 11 carry.
 
 ## The MikanTap app
 
-MikanTap runs on the machine that makes the picture. It reads one Spout2 sender with alpha and sends it to a MikanXR editor on another machine. There it appears as a client with a color buffer, which a Client Texture Source in the editor can show.
+MikanTap runs on the machine that makes the picture. It reads one Spout2 sender with alpha and sends it to a MikanXR editor on another machine. There the picture is the texture of a Remote Spout Texture Source, which a color node in a compositor graph shows like any Spout source.
 
 ```
 build\app\Release\MikanTap.exe
 ```
 
-1. In the editor, open the Remote Clients panel and press Invite. It shows a lobby code.
+1. In the editor, add a Remote Spout Texture Source from the Sources folder and press Invite in its panel. It shows a lobby code.
 2. In MikanTap, type the lobby code, pick the Spout sender, and press Connect.
 3. Accept the client in the editor when it asks.
 
-The window shows the link, the editor's side of the connection, the encoder, the capture, and a preview of the picture. It says so plainly when the link is too slow to carry the picture. MikanTap remembers the relay, your name and the last sender in `%APPDATA%\MikanTap\settings.json`.
+The window shows the link, the encoder, the capture, and a preview of the picture. It says so plainly when the link is too slow to carry the picture. MikanTap remembers the relay, your name and the last sender in `%APPDATA%\MikanTap\settings.json`.
 
-MikanTap sends to the first camera in the editor's project. A camera with no video source still takes the picture, and the window says that the camera has none.
+MikanTap sends pictures and nothing else. It asks nothing of the editor, so which camera or scene shows the picture is decided at the editor.
 
 The sender is read through a Direct3D 11 device that MikanTap opens for that alone, on whichever graphics card the sender is on.
 
@@ -94,7 +94,7 @@ build\app\Release\MikanTap.exe --headless --code <code> --sender <name> [--relay
 - `--seconds` ends the run after that many seconds. The default is 0, which runs until Ctrl+C.
 - `--force-relay` takes only a path through the relay's TURN servers, for testing them.
 
-It exits with 1 when the link ends or never connects, and with 2 when the editor refuses a step of the client's setup.
+It exits with 1 when the link ends or never connects.
 
 `--capture-check` only reads the sender. It prints the frame index that the test picture's blocks spell, which checks the capture and its row order against `spoutpattern`:
 

@@ -18,31 +18,8 @@ namespace
 const char* const k_defaultStunHost= "stun.cloudflare.com";
 constexpr uint16_t k_defaultStunPort= 3478;
 
-// How long stop() waits for the editor to answer the goodbye requests
-constexpr auto k_shutdownWait= std::chrono::milliseconds(1000);
-
 // How often the preview is copied out for the UI
 constexpr auto k_previewInterval= std::chrono::milliseconds(66);
-
-// What the editor is told about MikanTap
-constexpr const char* k_appName= "MikanTap";
-constexpr const char* k_appVersion= "1";
-constexpr const char* k_engineName= "Spout2";
-constexpr const char* k_engineVersion= "2.007h";
-
-RpcClientInfo makeClientInfo(const std::string& displayName)
-{
-	RpcClientInfo info;
-
-	// The editor keys a client by its id, so two taps need two names.
-	info.clientId= displayName.empty() ? k_appName : std::string(k_appName) + "-" + displayName;
-	info.engineName= k_engineName;
-	info.engineVersion= k_engineVersion;
-	info.applicationName= k_appName;
-	info.applicationVersion= k_appVersion;
-
-	return info;
-}
 } // namespace
 
 const char* describeLinkState(LinkState state, bool isAwaitingAccept)
@@ -67,11 +44,6 @@ TapSession::TapSession(const TapSessionSettings& settings)
 {
 	m_capture= std::make_unique<SpoutCapture>(m_settings.senderName);
 
-	// The rpc client is only ever used on the worker, after m_sender is set.
-	m_rpcClient= std::make_unique<MikanRpcClient>([this](const std::string& message)
-												  { return m_sender != nullptr && m_sender->sendMessage(message); },
-												  makeClientInfo(m_settings.displayName));
-
 	TapSenderSettings senderSettings;
 	IceServer stunServer;
 
@@ -85,20 +57,8 @@ TapSession::TapSession(const TapSessionSettings& settings)
 
 	TapSender::Callbacks callbacks;
 
-	callbacks.onStateChanged= [this](LinkState state)
-	{
-		LinkEvent event;
-		event.isStateChange= true;
-		event.state= state;
-		queueLinkEvent(std::move(event));
-	};
-
-	callbacks.onMessage= [this](const std::string& message)
-	{
-		LinkEvent event;
-		event.message= message;
-		queueLinkEvent(std::move(event));
-	};
+	// The editor sends nothing this end acts on, so the message callback is left unset
+	callbacks.onStateChanged= [this](LinkState state) { queueLinkState(state); };
 
 	{
 		std::lock_guard<std::mutex> lock(m_snapshotMutex);
@@ -144,10 +104,10 @@ bool TapSession::getPreview(uint64_t& inOutSerial, std::vector<uint8_t>& outPixe
 	return true;
 }
 
-void TapSession::queueLinkEvent(LinkEvent event)
+void TapSession::queueLinkState(LinkState state)
 {
 	std::lock_guard<std::mutex> lock(m_eventMutex);
-	m_linkEvents.push_back(std::move(event));
+	m_linkStates.push_back(state);
 }
 
 void TapSession::runWorker()
@@ -161,7 +121,7 @@ void TapSession::runWorker()
 
 	while (!m_isStopping.load())
 	{
-		handleLinkEvents();
+		handleLinkStates();
 		capturePicture();
 		submitPicture();
 		updateSnapshot();
@@ -179,7 +139,6 @@ void TapSession::runWorker()
 		std::this_thread::sleep_until(due);
 	}
 
-	shutDownRpc();
 	m_sender->close();
 
 	updateSnapshot();
@@ -189,33 +148,22 @@ void TapSession::runWorker()
 	m_snapshot.isRunning= false;
 }
 
-void TapSession::handleLinkEvents()
+void TapSession::handleLinkStates()
 {
-	std::deque<LinkEvent> events;
+	std::deque<LinkState> states;
 
 	{
 		std::lock_guard<std::mutex> lock(m_eventMutex);
-		events.swap(m_linkEvents);
+		states.swap(m_linkStates);
 	}
 
-	for (const LinkEvent& event : events)
+	for (LinkState state : states)
 	{
-		if (!event.isStateChange)
-		{
-			m_rpcClient->handleMessage(event.message);
-			continue;
-		}
+		m_linkState= state;
 
-		m_linkState= event.state;
-
-		if (event.state == LinkState::connected)
+		if (state == LinkState::connected)
 		{
 			m_hasConnected= true;
-			m_rpcClient->handleLinkConnected();
-		}
-		else if (event.state == LinkState::ended)
-		{
-			m_rpcClient->handleLinkEnded();
 		}
 	}
 }
@@ -238,10 +186,6 @@ void TapSession::capturePicture()
 	m_hasPicture= true;
 	m_pictureSerial++;
 
-	// A picture with an odd side loses its last column or row on the way, so
-	// the editor's color buffer is the even size.
-	m_rpcClient->setPictureSize(width & ~1, height & ~1);
-
 	updatePreview();
 }
 
@@ -259,23 +203,6 @@ void TapSession::submitPicture()
 	view.strideBytes= m_pictureWidth * 4;
 
 	m_sender->submitPicture(view);
-	m_rpcClient->handlePictureSubmitted();
-}
-
-void TapSession::shutDownRpc()
-{
-	m_rpcClient->shutdown();
-
-	const auto deadline= std::chrono::steady_clock::now() + k_shutdownWait;
-
-	while (!m_rpcClient->isShutDown() && m_linkState == LinkState::connected
-		   && std::chrono::steady_clock::now() < deadline)
-	{
-		// Pictures go on while waiting, so the link does not read as failing.
-		std::this_thread::sleep_for(std::chrono::milliseconds(15));
-		handleLinkEvents();
-		submitPicture();
-	}
 }
 
 void TapSession::updateSnapshot()
@@ -297,7 +224,6 @@ void TapSession::updateSnapshot()
 	m_snapshot.encoderError= stats.encoderError;
 	m_snapshot.pictureWidth= stats.pictureWidth;
 	m_snapshot.pictureHeight= stats.pictureHeight;
-	m_snapshot.rpc= m_rpcClient->getStatus();
 	m_snapshot.capture= m_capture->getStatus();
 }
 

@@ -43,9 +43,7 @@ if(MIKANTAP_BUILD_TOOLS)
 	endif()
 endif()
 
-# The app's messages to the editor are tested, so the tests need its library
-# even when the app itself is off.
-if(MIKANTAP_BUILD_APP OR MIKANTAP_BUILD_TESTS)
+if(MIKANTAP_BUILD_APP)
 	add_subdirectory(app)
 endif()
 

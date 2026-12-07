@@ -25,9 +25,6 @@ mikantap_add_test(test_rate_controller)
 mikantap_add_test(test_relay_frames)
 mikantap_add_test(test_loopback)
 mikantap_add_test(test_rgba_test_picture mikantap_testpicture)
-# The app's messages to the editor, and the sequence it runs over them
-mikantap_add_test(test_rpc_messages mikantap_app_rpc)
-mikantap_add_test(test_rpc_client mikantap_app_rpc)
 
 if(WIN32)
 	mikantap_add_test(test_atlas mikantap_codec)

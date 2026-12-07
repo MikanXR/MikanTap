@@ -19,7 +19,7 @@ struct HeadlessOptions
 };
 
 // Connects to the editor and sends the sender's pictures. Returns 0 when the
-// link connected and stayed up, and the client sequence did not fail.
+// link connected and stayed up.
 int runHeadless(const HeadlessOptions& options);
 
 // Only reads the sender, and prints the frame index the test picture's blocks

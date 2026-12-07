@@ -22,7 +22,7 @@
 #include <vector>
 
 // MikanTap: reads one Spout2 sender and sends its pictures to a MikanXR editor
-// on another machine, where it appears as a client with a color buffer.
+// on another machine, where they are the texture of a Remote Spout source.
 //
 // With no arguments it opens a window. --headless runs it from a console.
 
@@ -470,36 +470,6 @@ void drawStatus(const TapSessionSnapshot& snapshot)
 	else
 	{
 		ImGui::Text("%s", describeLinkState(snapshot.linkState, snapshot.isAwaitingAccept));
-	}
-
-	ImGui::SeparatorText("Editor");
-
-	if (snapshot.rpc.state == RpcState::failed)
-	{
-		ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "Failed at %s%s%s: %s", snapshot.rpc.failedMethod.c_str(),
-						   snapshot.rpc.failedResultCode.empty() ? "" : ", ", snapshot.rpc.failedResultCode.c_str(),
-						   snapshot.rpc.failureText.c_str());
-	}
-	else
-	{
-		ImGui::Text("%s", describeRpcState(snapshot.rpc.state));
-	}
-
-	if (snapshot.rpc.cameraHasNoVideoSource)
-	{
-		ImGui::Text("Camera %d. The editor's camera has no video source.", snapshot.rpc.cameraId);
-	}
-	else if (snapshot.rpc.cameraId >= 0)
-	{
-		ImGui::Text("Camera %d, which asks for %dx%d. Its compositor is %s.", snapshot.rpc.cameraId,
-					snapshot.rpc.editorPixelWidth, snapshot.rpc.editorPixelHeight,
-					snapshot.rpc.isCompositorRunning ? "running" : "not running");
-	}
-
-	if (snapshot.rpc.state == RpcState::publishing)
-	{
-		ImGui::Text("%llu pictures published at %dx%d.", (unsigned long long)snapshot.rpc.publishedPictures,
-					snapshot.rpc.allocatedWidth, snapshot.rpc.allocatedHeight);
 	}
 
 	ImGui::SeparatorText("Encoder");
