@@ -46,12 +46,42 @@ target_include_directories(mikantap_imgui SYSTEM PUBLIC ${MIKANTAP_IMGUI_DIR} ${
 target_compile_definitions(mikantap_imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS)
 target_link_libraries(mikantap_imgui PUBLIC d3d11 d3dcompiler dxgi dwmapi)
 
+# The folder the app icon is taken from. The repository carries a generic one.
+# An official build supplies the MikanTap set, which is not part of this
+# repository, either by path or as a checkout at branding/official.
+set(MIKANTAP_BRANDING_DIR "" CACHE PATH "Folder holding icon.ico. Empty selects branding/official/mikantap when it holds one, else branding/generic")
+
+if(MIKANTAP_BRANDING_DIR)
+	set(MIKANTAP_BRANDING_PATH "${MIKANTAP_BRANDING_DIR}")
+elseif(EXISTS "${PROJECT_SOURCE_DIR}/branding/official/mikantap/icon.ico")
+	set(MIKANTAP_BRANDING_PATH "${PROJECT_SOURCE_DIR}/branding/official/mikantap")
+else()
+	set(MIKANTAP_BRANDING_PATH "${PROJECT_SOURCE_DIR}/branding/generic")
+endif()
+
+file(TO_CMAKE_PATH "${MIKANTAP_BRANDING_PATH}" MIKANTAP_BRANDING_PATH)
+set(MIKANTAP_BRANDING_ICON "${MIKANTAP_BRANDING_PATH}/icon.ico")
+
+if(NOT EXISTS "${MIKANTAP_BRANDING_ICON}")
+	message(FATAL_ERROR "Branding file not found: ${MIKANTAP_BRANDING_ICON}")
+endif()
+
+message(STATUS "Branding: ${MIKANTAP_BRANDING_PATH}")
+
+# The icon is compiled into the executable through this resource script, so
+# nothing of the branding is copied beside it.
+set(MIKANTAP_RESOURCES_RC ${CMAKE_CURRENT_BINARY_DIR}/MikanTap.rc)
+configure_file(MikanTap.rc.in ${MIKANTAP_RESOURCES_RC} @ONLY)
+# The resource compiler does not report the icon as an input of the script.
+set_source_files_properties(${MIKANTAP_RESOURCES_RC} PROPERTIES OBJECT_DEPENDS "${MIKANTAP_BRANDING_ICON}")
+
 add_executable(MikanTap
 	AppSettings.cpp
 	Headless.cpp
 	SpoutCapture.cpp
 	TapSession.cpp
 	main.cpp
+	${MIKANTAP_RESOURCES_RC}
 )
 
 mikantap_set_warnings(MikanTap)

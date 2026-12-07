@@ -570,6 +570,14 @@ int runWindow()
 	windowClass.style= CS_CLASSDC;
 	windowClass.lpfnWndProc= handleWindowMessage;
 	windowClass.hInstance= GetModuleHandleW(nullptr);
+	// The icon the resource script compiles in, at the two sizes a window shows:
+	// the large one for the task switcher and the small one for the title bar.
+	windowClass.hIcon=
+		static_cast<HICON>(LoadImageW(windowClass.hInstance, L"MIKANTAP_ICON", IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+									  GetSystemMetrics(SM_CYICON), LR_SHARED));
+	windowClass.hIconSm=
+		static_cast<HICON>(LoadImageW(windowClass.hInstance, L"MIKANTAP_ICON", IMAGE_ICON,
+									  GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
 	windowClass.lpszClassName= L"MikanTap";
 	RegisterClassExW(&windowClass);
 

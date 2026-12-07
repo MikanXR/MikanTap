@@ -71,3 +71,6 @@ Testing/
 deps/
 ice.txt
 *.csv
+
+# The MikanBranding checkout, which is not part of this repository
+/branding/official/

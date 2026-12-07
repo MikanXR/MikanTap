@@ -14,6 +14,7 @@ This repository holds the libraries that do that, the MikanTap app that a person
 - `tools/taptest/`: measures a link between two machines, and the encoders with no network.
 - `tools/spoutpattern/`: publishes a Spout sender that carries the test picture.
 - `tools/get_ice_servers.py`: writes a file of short-lived ICE servers for `taptest`.
+- `branding/generic/`: the icon the app builds with, a plain juice carton, as `icon.svg` and the `icon.ico` made from it.
 - `cmake/`: how the build finds libdatachannel and builds the parts of the Spout SDK it uses.
 - `thirdparty/`: Dear ImGui and the nlohmann JSON header, which the app uses. They are in git.
 - `deps/`: the downloaded dependencies. Not in git.
@@ -43,6 +44,16 @@ cmake --build build-libs --config Release
 ```
 
 A project that takes this one in with `add_subdirectory` gets the two libraries, `mikantap_transport` and `mikantap_codec`, with the tools, the app and the tests off unless it turns them on. Set `MIKANTAP_LIBDATACHANNEL_DIR` to the `lib/cmake/LibDataChannel` folder of a libdatachannel package to use that package in place of the one under `deps/`, and a project that already has the `LibDataChannel::LibDataChannel` target keeps its own. Set `MIKANTAP_NVENC_INCLUDE_DIR` to the folder that holds `nvEncodeAPI.h` to use a header from somewhere other than `deps/nvenc`.
+
+### The app icon
+
+The app's icon is compiled into `MikanTap.exe` from `icon.ico` in a branding folder. The configure prints the folder it chose as `Branding:`, and it chooses the first of these:
+
+- `-DMIKANTAP_BRANDING_DIR=<folder>` when it is passed
+- `branding/official/mikantap` when that folder holds `icon.ico`
+- `branding/generic` otherwise
+
+`branding/official` is a checkout of the private `MikanXR/MikanBranding` repository, and git ignores it. The MikanTap icon there is trademark art and is not part of this repository, so a clone without access builds with the generic icon.
 
 ## Tests
 
