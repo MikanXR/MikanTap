@@ -33,6 +33,14 @@ void readString(const nlohmann::json& object, const char* name, std::string& out
 }
 } // namespace
 
+std::string getComputerName()
+{
+	char name[MAX_COMPUTERNAME_LENGTH + 1]= {};
+	DWORD size= DWORD(sizeof(name));
+
+	return GetComputerNameA(name, &size) ? std::string(name) : std::string("MikanTap");
+}
+
 std::string getSettingsFolder()
 {
 	PWSTR appData= nullptr;

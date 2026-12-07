@@ -16,6 +16,9 @@ struct AppSettings
 	std::string lastSender;
 };
 
+// The name this end goes by when the person gave none: the computer's name
+std::string getComputerName();
+
 // %APPDATA%\MikanTap, made if it is missing. Empty when there is no such folder.
 std::string getSettingsFolder();
 

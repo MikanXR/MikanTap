@@ -74,6 +74,7 @@ add_executable(MikanTap
 	SpoutCapture.cpp
 	TapSession.cpp
 	TapTheme.cpp
+	TapWindow.cpp
 	main.cpp
 	${MIKANTAP_RESOURCES_RC}
 )
