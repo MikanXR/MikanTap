@@ -1,0 +1,105 @@
+#include "AppSettings.h"
+
+#include <nlohmann/json.hpp>
+
+#include <windows.h>
+
+#include <shlobj.h>
+
+#include <filesystem>
+#include <fstream>
+#include <system_error>
+
+namespace mikantap::app
+{
+namespace
+{
+constexpr const char* k_settingsFileName= "settings.json";
+
+// The paths are UTF-8 in this program. Windows wants UTF-16.
+std::filesystem::path makeSettingsPath(const std::string& folder)
+{
+	return std::filesystem::path(std::u8string(folder.begin(), folder.end())) / k_settingsFileName;
+}
+
+void readString(const nlohmann::json& object, const char* name, std::string& outValue)
+{
+	const auto field= object.find(name);
+
+	if (field != object.end() && field->is_string())
+	{
+		outValue= field->get<std::string>();
+	}
+}
+} // namespace
+
+std::string getSettingsFolder()
+{
+	PWSTR appData= nullptr;
+
+	if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)))
+	{
+		CoTaskMemFree(appData);
+		return std::string();
+	}
+
+	const std::filesystem::path folder= std::filesystem::path(appData) / "MikanTap";
+	CoTaskMemFree(appData);
+
+	std::error_code error;
+	std::filesystem::create_directories(folder, error);
+
+	if (error)
+	{
+		return std::string();
+	}
+
+	const std::u8string text= folder.u8string();
+	return std::string(text.begin(), text.end());
+}
+
+AppSettings loadAppSettings(const std::string& folder)
+{
+	AppSettings settings;
+
+	if (folder.empty())
+	{
+		return settings;
+	}
+
+	std::ifstream file(makeSettingsPath(folder));
+
+	if (!file)
+	{
+		return settings;
+	}
+
+	const nlohmann::json document= nlohmann::json::parse(file, nullptr, false);
+
+	if (document.is_object())
+	{
+		readString(document, "relayUrl", settings.relayUrl);
+		readString(document, "displayName", settings.displayName);
+		readString(document, "lastSender", settings.lastSender);
+	}
+
+	return settings;
+}
+
+void saveAppSettings(const std::string& folder, const AppSettings& settings)
+{
+	if (folder.empty())
+	{
+		return;
+	}
+
+	nlohmann::ordered_json document;
+
+	document["relayUrl"]= settings.relayUrl;
+	document["displayName"]= settings.displayName;
+	document["lastSender"]= settings.lastSender;
+
+	std::ofstream file(makeSettingsPath(folder));
+	file << document.dump(1, '\t') << "\n";
+}
+} // namespace mikantap::app

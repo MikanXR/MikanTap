@@ -2,18 +2,20 @@
 
 MikanTap carries a picture with alpha from one machine to a MikanXR editor on another, as an H.264 video stream over a peer connection. The sending end is the tap and the receiving end is the editor, and the two find each other through a lobby on a relay.
 
-This repository holds the libraries that do that, their tests, and two tools for measuring and exercising them. It builds on Windows with Visual Studio 2022.
+This repository holds the libraries that do that, the MikanTap app that a person runs on the sending machine, their tests, and two tools for measuring and exercising them. It builds on Windows with Visual Studio 2022.
 
 ## Layout
 
 - `transport/`: the link library, `mikantap_transport`. A `SenderLink` and a `ReceiverLink` over a relay lobby, carrying H.264 access units one way and messages both ways. Start with `TapLink.h` and `Signaling.h`.
 - `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link.
+- `app/`: the MikanTap app. It reads a Spout2 sender and sends its pictures to an editor, where it appears as a client.
 - `testpicture/`: the RGBA test picture that the tools send and the tests check.
 - `tests/`: the tests, one executable for each group, run by CTest.
 - `tools/taptest/`: measures a link between two machines, and the encoders with no network.
 - `tools/spoutpattern/`: publishes a Spout sender that carries the test picture.
 - `tools/get_ice_servers.py`: writes a file of short-lived ICE servers for `taptest`.
-- `cmake/`: how the build finds libdatachannel.
+- `cmake/`: how the build finds libdatachannel and builds the parts of the Spout SDK it uses.
+- `thirdparty/`: Dear ImGui and the nlohmann JSON header, which the app uses. They are in git.
 - `deps/`: the downloaded dependencies. Not in git.
 
 ## Setup
@@ -22,7 +24,7 @@ Run `SetupDeps_x64.bat` once in a fresh checkout. It downloads these into `deps/
 
 - libdatachannel v0.25.0, the prebuilt Windows x64 package
 - `nvEncodeAPI.h` from nv-codec-headers n13.0.19.0, for the NVIDIA encoder
-- the Spout SDK 2.007h source, for `spoutpattern`
+- the Spout SDK 2.007h source, for `spoutpattern` and the app
 
 It needs `curl` and `tar`, which Windows 10 and 11 carry.
 
@@ -33,14 +35,14 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
-A project that only wants the two libraries turns the tools and the tests off. That build needs libdatachannel alone. Without `nvEncodeAPI.h` the NVIDIA encoder builds to a stub that reports itself missing.
+A project that only wants the two libraries turns the tools, the app and the tests off. That build needs libdatachannel alone. Without `nvEncodeAPI.h` the NVIDIA encoder builds to a stub that reports itself missing.
 
 ```
-cmake -S . -B build-libs -G "Visual Studio 17 2022" -A x64 -DMIKANTAP_BUILD_TOOLS=OFF -DMIKANTAP_BUILD_TESTS=OFF
+cmake -S . -B build-libs -G "Visual Studio 17 2022" -A x64 -DMIKANTAP_BUILD_TOOLS=OFF -DMIKANTAP_BUILD_TESTS=OFF -DMIKANTAP_BUILD_APP=OFF
 cmake --build build-libs --config Release
 ```
 
-A project that takes this one in with `add_subdirectory` gets the two libraries, `mikantap_transport` and `mikantap_codec`, with the tools and the tests off unless it turns them on. Set `MIKANTAP_LIBDATACHANNEL_DIR` to the `lib/cmake/LibDataChannel` folder of a libdatachannel package to use that package in place of the one under `deps/`, and a project that already has the `LibDataChannel::LibDataChannel` target keeps its own. Set `MIKANTAP_NVENC_INCLUDE_DIR` to the folder that holds `nvEncodeAPI.h` to use a header from somewhere other than `deps/nvenc`.
+A project that takes this one in with `add_subdirectory` gets the two libraries, `mikantap_transport` and `mikantap_codec`, with the tools, the app and the tests off unless it turns them on. Set `MIKANTAP_LIBDATACHANNEL_DIR` to the `lib/cmake/LibDataChannel` folder of a libdatachannel package to use that package in place of the one under `deps/`, and a project that already has the `LibDataChannel::LibDataChannel` target keeps its own. Set `MIKANTAP_NVENC_INCLUDE_DIR` to the folder that holds `nvEncodeAPI.h` to use a header from somewhere other than `deps/nvenc`.
 
 ## Tests
 
@@ -48,7 +50,47 @@ A project that takes this one in with `add_subdirectory` gets the two libraries,
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The tests use no network beyond the machine's own addresses. `test_tap_video` runs the Microsoft software H.264 encoder and decoder, which Windows 10 and 11 carry.
+The tests use no network beyond the machine's own addresses. `test_tap_video` runs the Microsoft software H.264 encoder and decoder, which Windows 10 and 11 carry. `test_rpc_messages` holds the exact text of every message the app sends the editor.
+
+## The MikanTap app
+
+MikanTap runs on the machine that makes the picture. It reads one Spout2 sender with alpha and sends it to a MikanXR editor on another machine. There it appears as a client with a color buffer, which a Client Texture Source in the editor can show.
+
+```
+build\app\Release\MikanTap.exe
+```
+
+1. In the editor, open the Remote Clients panel and press Invite. It shows a lobby code.
+2. In MikanTap, type the lobby code, pick the Spout sender, and press Connect.
+3. Accept the client in the editor when it asks.
+
+The window shows the link, the editor's side of the connection, the encoder, the capture, and a preview of the picture. It says so plainly when the link is too slow to carry the picture. MikanTap remembers the relay, your name and the last sender in `%APPDATA%\MikanTap\settings.json`.
+
+MikanTap sends to the first camera in the editor's project. A camera with no video source still takes the picture, and the window says that the camera has none.
+
+The sender is read through a Direct3D 11 device that MikanTap opens for that alone, on whichever graphics card the sender is on.
+
+A sender can be up to 2048 pixels wide. A wider one is read and shown, and not sent.
+
+MikanTap also runs with no window, for a machine reached over ssh. It prints one status line a second.
+
+```
+build\app\Release\MikanTap.exe --headless --code <code> --sender <name> [--relay <url>] [--name <display name>] [--seconds <n>] [--force-relay]
+```
+
+- `--relay` is the relay to meet the editor on. The default is `wss://relay.mikanxr.org`.
+- `--name` is the name the editor shows. The default is the computer's name.
+- `--seconds` ends the run after that many seconds. The default is 0, which runs until Ctrl+C.
+- `--force-relay` takes only a path through the relay's TURN servers, for testing them.
+
+It exits with 1 when the link ends or never connects, and with 2 when the editor refuses a step of the client's setup.
+
+`--capture-check` only reads the sender. It prints the frame index that the test picture's blocks spell, which checks the capture and its row order against `spoutpattern`:
+
+```
+build\tools\spoutpattern\Release\spoutpattern.exe --name MikanTapPattern --seconds 10
+build\app\Release\MikanTap.exe --headless --capture-check --sender MikanTapPattern --seconds 5
+```
 
 ## taptest
 
@@ -85,4 +127,8 @@ build\tools\spoutpattern\Release\spoutpattern.exe --verify --name MikanTapPatter
 
 ## Licenses
 
-MikanTap is under the license in `LICENSE`. `spoutpattern` compiles in source from the Spout SDK, which is under the BSD 2-Clause license in `deps/Spout2-2.007h/LICENSE`.
+MikanTap is under the license in `LICENSE`. The code it carries or compiles in from others is under its own license:
+
+- `spoutpattern` and the app compile in source from the Spout SDK, which is under the BSD 2-Clause license in `deps/Spout2-2.007h/LICENSE`.
+- Dear ImGui 1.92.9, in `thirdparty/imgui`, is under the MIT license in `thirdparty/imgui/LICENSE.txt`. The copy holds its core and its Win32 and Direct3D 11 backends.
+- JSON for Modern C++ 3.11.3 by Niels Lohmann, in `thirdparty/nlohmann_json`, is under the MIT license in `thirdparty/nlohmann_json/LICENSE.MIT`.

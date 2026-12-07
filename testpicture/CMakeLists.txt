@@ -1,5 +1,5 @@
 # The RGBA test picture the tools send and the tests check. Portable, and built
-# only when a tool or a test asks for it.
+# only when a tool, the app's capture check or a test asks for it.
 add_library(mikantap_testpicture STATIC
 	RgbaTestPicture.cpp
 )

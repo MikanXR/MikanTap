@@ -16,6 +16,7 @@ endif()
 # subdirectory gets neither unless it asks.
 option(MIKANTAP_BUILD_TOOLS "Build taptest and the other tools" ${PROJECT_IS_TOP_LEVEL})
 option(MIKANTAP_BUILD_TESTS "Build the tests" ${PROJECT_IS_TOP_LEVEL})
+option(MIKANTAP_BUILD_APP "Build the MikanTap app" ${PROJECT_IS_TOP_LEVEL})
 
 set(MIKANTAP_NVENC_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/deps/nvenc" CACHE PATH
 	"The folder that holds nvEncodeAPI.h. Without the header the NVIDIA encoder builds to a stub.")
@@ -29,8 +30,8 @@ if(WIN32)
 	add_subdirectory(codec)
 endif()
 
-# The test picture, which only the tools and the tests use
-if(MIKANTAP_BUILD_TOOLS OR MIKANTAP_BUILD_TESTS)
+# The test picture, which only the tools, the app's capture check and the tests use
+if(MIKANTAP_BUILD_TOOLS OR MIKANTAP_BUILD_TESTS OR MIKANTAP_BUILD_APP)
 	add_subdirectory(testpicture)
 endif()
 
@@ -40,6 +41,12 @@ if(MIKANTAP_BUILD_TOOLS)
 	if(WIN32)
 		add_subdirectory(tools/spoutpattern)
 	endif()
+endif()
+
+# The app's messages to the editor are tested, so the tests need its library
+# even when the app itself is off.
+if(MIKANTAP_BUILD_APP OR MIKANTAP_BUILD_TESTS)
+	add_subdirectory(app)
 endif()
 
 if(MIKANTAP_BUILD_TESTS)

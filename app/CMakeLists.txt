@@ -1,0 +1,75 @@
+# The MikanTap app: reads a Spout2 sender and sends its pictures to a MikanXR
+# editor, where it appears as a client.
+
+# The single-header JSON library, under thirdparty/. Its warnings are not this
+# project's to fix, so it is included as a system header.
+add_library(mikantap_nlohmann_json INTERFACE)
+target_include_directories(mikantap_nlohmann_json SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/thirdparty/nlohmann_json)
+
+# The messages the app trades with the editor, and the sequence it runs over
+# them. Portable and free of I/O, so the tests build it on its own.
+add_library(mikantap_app_rpc STATIC
+	MikanRpcClient.cpp
+	MikanRpcMessages.cpp
+)
+
+mikantap_set_warnings(mikantap_app_rpc)
+target_include_directories(mikantap_app_rpc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(mikantap_app_rpc PRIVATE mikantap_nlohmann_json)
+
+if(NOT MIKANTAP_BUILD_APP OR NOT WIN32)
+	return()
+endif()
+
+include(${PROJECT_SOURCE_DIR}/cmake/SpoutDX.cmake)
+
+if(NOT TARGET mikantap_spoutdx)
+	message(WARNING "the MikanTap app is left out: the Spout SDK is not under deps/Spout2-2.007h (SetupDeps_x64.bat fetches it)")
+	return()
+endif()
+
+# Dear ImGui with its Win32 and Direct3D 11 backends, under thirdparty/. Built
+# at its own warning level.
+set(MIKANTAP_IMGUI_DIR ${PROJECT_SOURCE_DIR}/thirdparty/imgui)
+
+add_library(mikantap_imgui STATIC
+	${MIKANTAP_IMGUI_DIR}/imgui.cpp
+	${MIKANTAP_IMGUI_DIR}/imgui_draw.cpp
+	${MIKANTAP_IMGUI_DIR}/imgui_tables.cpp
+	${MIKANTAP_IMGUI_DIR}/imgui_widgets.cpp
+	${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_dx11.cpp
+	${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_win32.cpp
+)
+
+target_include_directories(mikantap_imgui SYSTEM PUBLIC ${MIKANTAP_IMGUI_DIR} ${MIKANTAP_IMGUI_DIR}/backends)
+# The demo window is left out of the copy.
+target_compile_definitions(mikantap_imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS)
+target_link_libraries(mikantap_imgui PUBLIC d3d11 d3dcompiler dxgi dwmapi)
+
+add_executable(MikanTap
+	AppSettings.cpp
+	Headless.cpp
+	SpoutCapture.cpp
+	TapSession.cpp
+	main.cpp
+)
+
+mikantap_set_warnings(MikanTap)
+target_link_libraries(MikanTap PRIVATE
+	mikantap_app_rpc
+	mikantap_codec
+	mikantap_imgui
+	mikantap_nlohmann_json
+	mikantap_spoutdx
+	mikantap_testpicture
+	shell32
+	ole32
+	winmm
+)
+
+# The prebuilt libdatachannel is a DLL, which has to sit beside the executable.
+add_custom_command(TARGET MikanTap POST_BUILD
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different
+		$<TARGET_FILE:LibDataChannel::LibDataChannel>
+		$<TARGET_FILE_DIR:MikanTap>
+)

@@ -1,0 +1,25 @@
+#pragma once
+
+#include <string>
+
+// What the window remembers between runs, kept as a small JSON file in
+// %APPDATA%\MikanTap beside Dear ImGui's own ini file.
+
+namespace mikantap::app
+{
+constexpr const char* k_defaultRelayUrl= "wss://relay.mikanxr.org";
+
+struct AppSettings
+{
+	std::string relayUrl= k_defaultRelayUrl;
+	std::string displayName;
+	std::string lastSender;
+};
+
+// %APPDATA%\MikanTap, made if it is missing. Empty when there is no such folder.
+std::string getSettingsFolder();
+
+// Leaves the defaults in place for anything the file does not hold
+AppSettings loadAppSettings(const std::string& folder);
+void saveAppSettings(const std::string& folder, const AppSettings& settings);
+} // namespace mikantap::app
