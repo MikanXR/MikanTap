@@ -257,6 +257,8 @@ LinkStats LinkBase::baseStats() const
 	LinkStats stats;
 
 	stats.state= m_state.load();
+	stats.isAwaitingAccept=
+		m_role == Role::sender && stats.state == LinkState::connecting && !m_isConnectDeadlineArmed.load();
 	stats.endReason= m_endReason;
 	stats.isRelayed= m_isRelayed;
 	stats.localAddress= m_localAddress;
@@ -467,6 +469,7 @@ void LinkBase::handlePayload(uint64_t fromMember, const std::string& payload)
 void LinkBase::armConnectDeadline()
 {
 	m_connectDeadlineMicros= nowMicros() + (int64_t)m_settings.connectTimeoutMs * 1000;
+	m_isConnectDeadlineArmed= true;
 }
 
 void LinkBase::beginConnecting()

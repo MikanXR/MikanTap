@@ -39,6 +39,9 @@ enum class LinkState
 struct LinkStats
 {
 	LinkState state= LinkState::waiting;
+	// True on the sending end from its offer until the editor's answer, which
+	// is to say while the person at the editor has yet to accept it
+	bool isAwaitingAccept= false;
 	std::string endReason;
 	// True when the stream crosses a TURN relay, false on a direct path
 	bool isRelayed= false;

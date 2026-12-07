@@ -469,7 +469,7 @@ void drawStatus(const TapSessionSnapshot& snapshot)
 	}
 	else
 	{
-		ImGui::Text("%s", describeLinkState(snapshot.linkState));
+		ImGui::Text("%s", describeLinkState(snapshot.linkState, snapshot.isAwaitingAccept));
 	}
 
 	ImGui::SeparatorText("Editor");

@@ -45,14 +45,14 @@ RpcClientInfo makeClientInfo(const std::string& displayName)
 }
 } // namespace
 
-const char* describeLinkState(LinkState state)
+const char* describeLinkState(LinkState state, bool isAwaitingAccept)
 {
 	switch (state)
 	{
 	case LinkState::waiting:
 		return "joining the lobby";
 	case LinkState::connecting:
-		return "connecting";
+		return isAwaitingAccept ? "waiting to be accepted" : "connecting";
 	case LinkState::connected:
 		return "connected";
 	case LinkState::ended:
@@ -285,6 +285,7 @@ void TapSession::updateSnapshot()
 	std::lock_guard<std::mutex> lock(m_snapshotMutex);
 
 	m_snapshot.linkState= m_linkState;
+	m_snapshot.isAwaitingAccept= stats.link.isAwaitingAccept;
 	m_snapshot.hasConnected= m_hasConnected;
 	m_snapshot.endReason= stats.link.endReason;
 	m_snapshot.isRelayed= stats.link.isRelayed;

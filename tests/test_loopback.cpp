@@ -285,12 +285,15 @@ void testConnectAndStream()
 	std::this_thread::sleep_for(std::chrono::milliseconds(500));
 	CHECK(receiver.link->getStats().state == LinkState::waiting);
 	CHECK(sender.link->getStats().state == LinkState::connecting);
+	CHECK(sender.link->getStats().isAwaitingAccept);
+	CHECK(!receiver.link->getStats().isAwaitingAccept);
 	CHECK(!sender.link->sendMessage("too early"));
 
 	receiver.link->accept();
 
 	CHECK(waitForState(*sender.link, LinkState::connected, k_connectTimeoutMs));
 	CHECK(waitForState(*receiver.link, LinkState::connected, k_connectTimeoutMs));
+	CHECK(!sender.link->getStats().isAwaitingAccept);
 
 	{
 		const LinkStats senderStats= sender.link->getStats();

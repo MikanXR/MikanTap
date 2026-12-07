@@ -165,6 +165,7 @@ private:
 
 	std::atomic<LinkState> m_state{LinkState::waiting};
 	std::atomic<bool> m_isOwnerClosed{false};
+	std::atomic<bool> m_isConnectDeadlineArmed{false};
 
 	mutable std::mutex m_statsMutex;
 	std::string m_endReason;

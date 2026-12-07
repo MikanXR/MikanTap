@@ -52,6 +52,8 @@ struct TapSessionSnapshot
 
 	// The link
 	LinkState linkState= LinkState::waiting;
+	// The tap has offered the connection and the person at the editor has yet to accept it
+	bool isAwaitingAccept= false;
 	bool hasConnected= false;
 	std::string endReason;
 	bool isRelayed= false;
@@ -71,7 +73,7 @@ struct TapSessionSnapshot
 	CaptureStatus capture;
 };
 
-const char* describeLinkState(LinkState state);
+const char* describeLinkState(LinkState state, bool isAwaitingAccept= false);
 
 class TapSession
 {

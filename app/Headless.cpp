@@ -34,7 +34,7 @@ bool isRunOver(std::chrono::steady_clock::time_point start, int seconds)
 
 void printStatusLine(const TapSessionSnapshot& snapshot)
 {
-	std::printf("link %s%s", describeLinkState(snapshot.linkState),
+	std::printf("link %s%s", describeLinkState(snapshot.linkState, snapshot.isAwaitingAccept),
 				snapshot.linkState == LinkState::connected ? (snapshot.isRelayed ? " (relayed)" : " (direct)") : "");
 
 	if (snapshot.linkState == LinkState::connected)
