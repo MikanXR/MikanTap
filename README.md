@@ -16,7 +16,7 @@ This repository holds the libraries that do that, the MikanTap app that a person
 - `tools/get_ice_servers.py`: writes a file of short-lived ICE servers for `taptest`.
 - `branding/generic/`: the icon the app builds with, a plain juice carton, as `icon.svg` and the `icon.ico` made from it.
 - `cmake/`: how the build finds libdatachannel and builds the parts of the Spout SDK it uses.
-- `thirdparty/`: Dear ImGui and the nlohmann JSON header, which the app uses. They are in git.
+- `thirdparty/`: Dear ImGui, the nlohmann JSON header and the font the app's window is drawn in. They are in git.
 - `deps/`: the downloaded dependencies. Not in git.
 
 ## Setup
@@ -143,3 +143,4 @@ MikanTap is under the license in `LICENSE`. The code it carries or compiles in f
 - `spoutpattern` and the app compile in source from the Spout SDK, which is under the BSD 2-Clause license in `deps/Spout2-2.007h/LICENSE`.
 - Dear ImGui 1.92.9, in `thirdparty/imgui`, is under the MIT license in `thirdparty/imgui/LICENSE.txt`. The copy holds its core and its Win32 and Direct3D 11 backends.
 - JSON for Modern C++ 3.11.3 by Niels Lohmann, in `thirdparty/nlohmann_json`, is under the MIT license in `thirdparty/nlohmann_json/LICENSE.MIT`.
+- Mochiy Pop One by the Mochiypop Project Authors, in `thirdparty/fonts/MochiyPopOne`, is under the SIL Open Font License 1.1 in `thirdparty/fonts/MochiyPopOne/OFL.txt`. The app's executable holds a copy of the font.

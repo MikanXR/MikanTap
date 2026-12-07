@@ -2,6 +2,7 @@
 #include "Headless.h"
 #include "SpoutCapture.h"
 #include "TapSession.h"
+#include "TapTheme.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -35,7 +36,8 @@ namespace
 {
 constexpr int k_windowWidth= 720;
 constexpr int k_windowHeight= 820;
-constexpr float k_previewMaxWidth= 640.0f;
+// The preview is never drawn narrower than this, however little room is left
+constexpr float k_previewMinWidth= 160.0f;
 constexpr float k_checkerSize= 12.0f;
 
 //-- Command line -----
@@ -253,7 +255,10 @@ public:
 			return;
 		}
 
-		const float scale= std::min(1.0f, k_previewMaxWidth / float(m_width));
+		// As large as the room left in the window allows, and never enlarged
+		const ImVec2 room= ImGui::GetContentRegionAvail();
+		const float scale= std::max(
+			std::min({1.0f, room.x / float(m_width), room.y / float(m_height)}), k_previewMinWidth / float(m_width));
 		const ImVec2 size(float(m_width) * scale, float(m_height) * scale);
 		const ImVec2 origin= ImGui::GetCursorScreenPos();
 		ImDrawList* drawList= ImGui::GetWindowDrawList();
@@ -505,7 +510,8 @@ void drawStatus(const TapSessionSnapshot& snapshot)
 	}
 	else
 	{
-		ImGui::Text("%s", snapshot.encoderDescription.empty() ? "Not open yet." : snapshot.encoderDescription.c_str());
+		ImGui::TextWrapped("%s",
+						   snapshot.encoderDescription.empty() ? "Not open yet." : snapshot.encoderDescription.c_str());
 	}
 
 	if (snapshot.pictureWidth > 0)
@@ -610,7 +616,8 @@ int runWindow()
 	io.IniFilename= iniPath.empty() ? nullptr : iniPath.c_str();
 	io.ConfigFlags|= ImGuiConfigFlags_NavEnableKeyboard;
 
-	ImGui::StyleColorsDark();
+	applyTapStyle();
+	loadTapFont();
 	ImGui::GetStyle().ScaleAllSizes(scale);
 	ImGui::GetStyle().FontScaleDpi= scale;
 

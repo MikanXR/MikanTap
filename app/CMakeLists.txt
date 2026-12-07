@@ -68,18 +68,23 @@ endif()
 
 message(STATUS "Branding: ${MIKANTAP_BRANDING_PATH}")
 
-# The icon is compiled into the executable through this resource script, so
-# nothing of the branding is copied beside it.
+# The font the window draws its text in, the one the MikanXR editor uses.
+set(MIKANTAP_UI_FONT "${PROJECT_SOURCE_DIR}/thirdparty/fonts/MochiyPopOne/MochiyPopOne-Regular.ttf")
+
+# The icon and the font are compiled into the executable through this resource
+# script, so neither is copied beside it.
 set(MIKANTAP_RESOURCES_RC ${CMAKE_CURRENT_BINARY_DIR}/MikanTap.rc)
 configure_file(MikanTap.rc.in ${MIKANTAP_RESOURCES_RC} @ONLY)
-# The resource compiler does not report the icon as an input of the script.
-set_source_files_properties(${MIKANTAP_RESOURCES_RC} PROPERTIES OBJECT_DEPENDS "${MIKANTAP_BRANDING_ICON}")
+# The resource compiler does not report either file as an input of the script.
+set_source_files_properties(${MIKANTAP_RESOURCES_RC} PROPERTIES
+	OBJECT_DEPENDS "${MIKANTAP_BRANDING_ICON};${MIKANTAP_UI_FONT}")
 
 add_executable(MikanTap
 	AppSettings.cpp
 	Headless.cpp
 	SpoutCapture.cpp
 	TapSession.cpp
+	TapTheme.cpp
 	main.cpp
 	${MIKANTAP_RESOURCES_RC}
 )
