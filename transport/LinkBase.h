@@ -156,6 +156,7 @@ private:
 	void applyRemoteDescription(char kind, const std::string& sdp);
 	void applyRemoteCandidate(const std::string& text);
 	void checkConnected();
+	void armConnectDeadline();
 	void handleChannelMessage(const std::string& message);
 	void sendLinkMessage(const std::string& text);
 	void tick();
@@ -185,6 +186,7 @@ private:
 	bool m_isPeerConnected= false;
 	int64_t m_nextTickMicros= 0;
 	int64_t m_nextPingMicros= 0;
+	// Zero until the time to connect has started
 	int64_t m_connectDeadlineMicros= 0;
 	// What arrived before there was a peer connection to give it to
 	std::string m_pendingDescription;

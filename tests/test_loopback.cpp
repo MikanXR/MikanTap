@@ -183,6 +183,7 @@ struct Sender
 	std::atomic<bool> isKeyframeNeeded{false};
 	std::atomic<int> keyframeCallbacks{0};
 	std::string streamFormat;
+	int connectTimeoutMs= 30000;
 	std::unique_ptr<SenderLink> link;
 
 	void join(InMemorySignalingHub& hub, const std::string& lobbyCode, uint32_t protocolVersion= k_linkProtocolVersion)
@@ -213,8 +214,10 @@ struct Sender
 			targets.push_back(kbps);
 		};
 
-		link= detail::createSenderLink(hub.createMember(), lobbyCode, makeSettings("tap", streamFormat),
-									   std::move(callbacks), protocolVersion);
+		LinkSettings settings= makeSettings("tap", streamFormat);
+		settings.connectTimeoutMs= connectTimeoutMs;
+
+		link= detail::createSenderLink(hub.createMember(), lobbyCode, settings, std::move(callbacks), protocolVersion);
 	}
 
 	// Sends frames at the frame rate, the first a keyframe and another
@@ -605,6 +608,39 @@ void testReject()
 	CHECK(!sender.states.empty() && sender.states.back() == LinkState::ended);
 }
 
+void testSlowAnswer()
+{
+	std::printf("an answer that takes longer than the time to connect\n");
+
+	InMemorySignalingHub hub;
+	Receiver receiver;
+	Sender sender;
+
+	receiver.answer= Receiver::Answer::none;
+	receiver.open(hub);
+
+	sender.connectTimeoutMs= 1000;
+	sender.join(hub, receiver.waitForLobbyCode());
+
+	CHECK(waitFor(
+		[&receiver]
+		{
+			std::lock_guard<std::mutex> lock(receiver.mutex);
+			return receiver.isTapWaiting;
+		},
+		5000));
+
+	// The person at the editor takes their time. The tap's time to connect
+	// has not started, so it is still there when the answer comes.
+	std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+	CHECK(sender.link->getStats().state == LinkState::connecting);
+
+	receiver.link->accept();
+
+	CHECK(waitForState(*sender.link, LinkState::connected, k_connectTimeoutMs));
+	CHECK(waitForState(*receiver.link, LinkState::connected, k_connectTimeoutMs));
+}
+
 void testLossyLink()
 {
 	std::printf("1 percent of packets dropped\n");
@@ -697,6 +733,7 @@ int main()
 	testStreamFormatMatch();
 	testOwnerKeyframeRequest();
 	testReject();
+	testSlowAnswer();
 	testLossyLink();
 	return finishTests("test_loopback");
 }

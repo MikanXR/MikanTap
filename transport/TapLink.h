@@ -71,6 +71,9 @@ struct LinkSettings
 	int startKbps= 1000;
 	int floorKbps= 300;
 	int ceilingKbps= 8000;
+	// How long setting the connection up may take once both ends are at it.
+	// The time a tap spends waiting to be accepted does not count.
+	int connectTimeoutMs= 30000;
 	// A name the other end shows for this one
 	std::string displayName;
 	// What the frames hold, as the layer above the link names it. Both ends

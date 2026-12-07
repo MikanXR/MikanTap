@@ -32,7 +32,6 @@ constexpr char k_setupCandidate= 'C';
 constexpr char k_setupReject= 'R';
 
 constexpr int64_t k_iceServersWaitMicros= 3000000;
-constexpr int64_t k_connectTimeoutMicros= 30000000;
 constexpr int64_t k_pingIntervalMicros= 1000000;
 
 constexpr int k_maxTurnServers= 2;
@@ -426,6 +425,11 @@ void LinkBase::handlePayload(uint64_t fromMember, const std::string& payload)
 			return;
 		}
 
+		if (kind == k_setupAnswer && m_connectDeadlineMicros == 0)
+		{
+			armConnectDeadline();
+		}
+
 		if (m_peerConnection)
 		{
 			applyRemoteDescription(kind, text);
@@ -460,6 +464,11 @@ void LinkBase::handlePayload(uint64_t fromMember, const std::string& payload)
 	}
 }
 
+void LinkBase::armConnectDeadline()
+{
+	m_connectDeadlineMicros= nowMicros() + (int64_t)m_settings.connectTimeoutMs * 1000;
+}
+
 void LinkBase::beginConnecting()
 {
 	setState(LinkState::connecting);
@@ -469,7 +478,13 @@ void LinkBase::beginConnecting()
 		return;
 	}
 
-	m_connectDeadlineMicros= nowMicros() + k_connectTimeoutMicros;
+	// The sender offers as soon as it sees the editor, and the editor holds
+	// that offer until a person accepts it. The sender's time to connect
+	// therefore starts at the answer, not here.
+	if (m_role == Role::receiver)
+	{
+		armConnectDeadline();
+	}
 
 	if (m_settings.useLobbyIceServers && m_isSignalingOpen)
 	{
@@ -757,7 +772,7 @@ void LinkBase::tick()
 		// Some of what makes a link connected is not announced, only seen.
 		checkConnected();
 
-		if (state() == LinkState::connecting && now >= m_connectDeadlineMicros)
+		if (state() == LinkState::connecting && m_connectDeadlineMicros != 0 && now >= m_connectDeadlineMicros)
 		{
 			end("the connection could not be set up in time");
 			return;
