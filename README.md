@@ -75,7 +75,17 @@ build\app\Release\MikanTap.exe
 2. In MikanTap, type the lobby code, pick the Spout sender, and press Connect.
 3. Accept the client in the editor when it asks.
 
-The window shows the link, the encoder, the capture, and a preview of the picture. It says so plainly when the link is too slow to carry the picture. MikanTap remembers the relay, your name and the last sender in `%APPDATA%\MikanTap\settings.json`.
+The window has three panels:
+
+- **Connection**: the relay, your name, the lobby code, the Spout sender, and Connect
+- **Status**: the link, the encoder and the capture as rows of names and values
+- **Picture**: a preview of what is sent, over a checkerboard where it is transparent, as large as the panel allows
+
+The Status panel says so plainly when the link is too slow to carry the picture.
+
+A panel docks wherever its tab is dragged, and a tab dragged out of the window becomes a window of its own, which is how the picture goes to another monitor. View, Reset layout puts every panel back. MikanTap keeps the layout in `%APPDATA%\MikanTap\imgui.ini`, and the relay, your name and the last sender in `%APPDATA%\MikanTap\settings.json`.
+
+The window is drawn at the scale of the primary monitor. A panel pulled onto a monitor of another scale keeps that size.
 
 MikanTap sends pictures and nothing else. It asks nothing of the editor, so which camera or scene shows the picture is decided at the editor.
 

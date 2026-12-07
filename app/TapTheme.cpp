@@ -85,7 +85,8 @@ void applyTapStyle()
 	colors[ImGuiCol_MenuBarBg]= ImVec4(0.14f, 0.15f, 0.17f, 1.00f);
 
 	// Metrics
-	style.WindowRounding= 8.0f;
+	// Square, since a panel pulled out of the main window fills an OS window of its own
+	style.WindowRounding= 0.0f;
 	style.ChildRounding= 6.0f;
 	style.FrameRounding= 5.0f;
 	style.PopupRounding= 6.0f;

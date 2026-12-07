@@ -8,6 +8,8 @@
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_impl_win32.h>
+// The calls that build the default layout
+#include <imgui_internal.h>
 
 #include <windows.h>
 
@@ -15,6 +17,8 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -30,9 +34,18 @@ namespace
 {
 constexpr int k_windowWidth= 720;
 constexpr int k_windowHeight= 820;
-// The preview is never drawn narrower than this, however little room is left
-constexpr float k_previewMinWidth= 160.0f;
 constexpr float k_checkerSize= 12.0f;
+
+// The panels. Dear ImGui keeps the saved layout by these names.
+constexpr const char* k_connectionPanel= "Connection";
+constexpr const char* k_statusPanel= "Status";
+constexpr const char* k_picturePanel= "Picture";
+// The share of the window's height the default layout gives the Connection
+// panel, and the share of what is left that it gives the Picture panel
+constexpr float k_connectionHeightRatio= 0.33f;
+constexpr float k_pictureHeightRatio= 0.50f;
+
+const ImVec4 k_warningColor(1.0f, 0.4f, 0.3f, 1.0f);
 
 //-- Direct3D 11 -----
 
@@ -147,13 +160,22 @@ public:
 			return;
 		}
 
-		// As large as the room left in the window allows, and never enlarged
+		// As large as the panel allows at the picture's own shape, enlarged when
+		// the panel is the larger of the two, and centered in the room left over
 		const ImVec2 room= ImGui::GetContentRegionAvail();
-		const float scale= std::max(std::min({1.0f, room.x / float(m_width), room.y / float(m_height)}),
-									k_previewMinWidth / float(m_width));
+
+		if (room.x < 1.0f || room.y < 1.0f)
+		{
+			return;
+		}
+
+		const float scale= std::min(room.x / float(m_width), room.y / float(m_height));
 		const ImVec2 size(float(m_width) * scale, float(m_height) * scale);
-		const ImVec2 origin= ImGui::GetCursorScreenPos();
+		const ImVec2 cursor= ImGui::GetCursorScreenPos();
+		const ImVec2 origin(cursor.x + (room.x - size.x) * 0.5f, cursor.y + (room.y - size.y) * 0.5f);
 		ImDrawList* drawList= ImGui::GetWindowDrawList();
+
+		ImGui::SetCursorScreenPos(origin);
 
 		for (float y= 0.0f; y < size.y; y+= k_checkerSize)
 		{
@@ -269,11 +291,21 @@ void drawSettings(WindowState& state)
 {
 	const bool isRunning= state.session != nullptr;
 
+	// The fields take the panel's width less the room their labels need, and the
+	// sender's less the button beside it, so a narrow panel clips none of them
+	const ImGuiStyle& style= ImGui::GetStyle();
+	const float labelWidth= ImGui::CalcTextSize("Spout sender").x + style.ItemInnerSpacing.x;
+	const float refreshWidth= ImGui::CalcTextSize("Refresh").x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
+
 	ImGui::BeginDisabled(isRunning);
+	ImGui::PushItemWidth(-labelWidth);
 
 	inputText("Relay", state.settings.relayUrl);
 	inputText("Your name", state.settings.displayName);
 	inputText("Lobby code", state.lobbyCode, ImGuiInputTextFlags_CharsUppercase);
+
+	ImGui::PopItemWidth();
+	ImGui::SetNextItemWidth(-(labelWidth + refreshWidth));
 
 	if (ImGui::BeginCombo("Spout sender", state.settings.lastSender.c_str()))
 	{
@@ -339,83 +371,225 @@ void drawConnectButton(WindowState& state)
 	}
 }
 
+// A group of name and value rows, under a heading
+bool beginRows(const char* heading)
+{
+	ImGui::SeparatorText(heading);
+
+	if (!ImGui::BeginTable(heading, 2, ImGuiTableFlags_SizingFixedFit))
+	{
+		return false;
+	}
+
+	// The widest name any group shows, so the values of every group line up
+	ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Pictures read").x);
+	ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+	return true;
+}
+
+// The session's words for a state start in lower case, as its console line
+// wants them. A row's value starts with a capital.
+std::string capitalize(std::string text)
+{
+	if (!text.empty() && text[0] >= 'a' && text[0] <= 'z')
+	{
+		text[0]= char(text[0] - 'a' + 'A');
+	}
+
+	return text;
+}
+
+// One row. The value wraps at the panel's edge, and is drawn in the warning
+// color when it says something is wrong.
+void drawRow(const char* name, const std::string& value, bool isWarning= false)
+{
+	ImGui::TableNextRow();
+	ImGui::TableNextColumn();
+	ImGui::TextDisabled("%s", name);
+	ImGui::TableNextColumn();
+
+	if (isWarning)
+	{
+		ImGui::PushStyleColor(ImGuiCol_Text, k_warningColor);
+	}
+
+	ImGui::PushTextWrapPos(0.0f);
+	ImGui::TextUnformatted(value.c_str());
+	ImGui::PopTextWrapPos();
+
+	if (isWarning)
+	{
+		ImGui::PopStyleColor();
+	}
+}
+
+std::string formatText(const char* format, ...)
+{
+	char buffer[256]= {};
+	va_list arguments;
+
+	va_start(arguments, format);
+	std::vsnprintf(buffer, sizeof(buffer), format, arguments);
+	va_end(arguments);
+	return buffer;
+}
+
 void drawStatus(const TapSessionSnapshot& snapshot)
 {
-	ImGui::SeparatorText("Link");
-
-	if (snapshot.linkState == LinkState::connected)
+	if (beginRows("Link"))
 	{
-		ImGui::Text("Connected, %s.", snapshot.isRelayed ? "through the relay" : "directly");
-		ImGui::Text("Sending %d kbps of a target %d kbps. Round trip %.0f ms.", snapshot.actualKbps,
-					snapshot.targetKbps, snapshot.roundTripMs);
-
-		if (snapshot.isAtFloor)
+		if (snapshot.linkState == LinkState::connected)
 		{
-			ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f),
-							   "The link is too slow: the picture is at the lowest rate it can be sent at.");
+			drawRow("State", "Connected");
+			drawRow("Path", snapshot.isRelayed ? "Through the relay" : "Direct");
+			drawRow("Bitrate", formatText("%d of %d kbps", snapshot.actualKbps, snapshot.targetKbps));
+
+			if (snapshot.isAtFloor)
+			{
+				drawRow("", "The link is too slow: the picture is at the lowest rate it can be sent at.", true);
+			}
+
+			drawRow("Round trip", formatText("%.0f ms", snapshot.roundTripMs));
 		}
-	}
-	else if (snapshot.linkState == LinkState::ended)
-	{
-		ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "Ended: %s", snapshot.endReason.c_str());
-	}
-	else
-	{
-		ImGui::Text("%s", describeLinkState(snapshot.linkState, snapshot.isAwaitingAccept));
+		else if (snapshot.linkState == LinkState::ended)
+		{
+			drawRow("State", "Ended: " + snapshot.endReason, true);
+		}
+		else
+		{
+			drawRow("State", capitalize(describeLinkState(snapshot.linkState, snapshot.isAwaitingAccept)));
+		}
+
+		ImGui::EndTable();
 	}
 
-	ImGui::SeparatorText("Encoder");
-
-	if (!snapshot.encoderError.empty())
+	if (beginRows("Encoder"))
 	{
-		ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s", snapshot.encoderError.c_str());
-	}
-	else
-	{
-		ImGui::TextWrapped("%s",
-						   snapshot.encoderDescription.empty() ? "Not open yet." : snapshot.encoderDescription.c_str());
+		if (!snapshot.encoderError.empty())
+		{
+			drawRow("Encoder", snapshot.encoderError, true);
+		}
+		else
+		{
+			drawRow("Encoder", snapshot.encoderDescription.empty() ? "Not open yet" : snapshot.encoderDescription);
+		}
+
+		if (snapshot.pictureWidth > 0)
+		{
+			drawRow("Picture", formatText("%dx%d", snapshot.pictureWidth, snapshot.pictureHeight));
+		}
+
+		ImGui::EndTable();
 	}
 
-	if (snapshot.pictureWidth > 0)
+	if (beginRows("Capture"))
 	{
-		ImGui::Text("Pictures of %dx%d.", snapshot.pictureWidth, snapshot.pictureHeight);
-	}
+		drawRow("Sender", snapshot.capture.senderName);
+		drawRow("State", capitalize(describeCaptureState(snapshot.capture.state)));
 
-	ImGui::SeparatorText("Capture");
-	ImGui::Text("\"%s\": %s.", snapshot.capture.senderName.c_str(), describeCaptureState(snapshot.capture.state));
+		if (snapshot.capture.width > 0)
+		{
+			drawRow("Size", formatText("%dx%d", snapshot.capture.width, snapshot.capture.height));
+			drawRow("Format", formatText("%d", snapshot.capture.textureFormat));
+			drawRow("Pictures read", formatText("%llu", (unsigned long long)snapshot.capture.picturesCaptured));
+		}
 
-	if (snapshot.capture.width > 0)
-	{
-		ImGui::Text("%dx%d, texture format %d, %llu pictures read.", snapshot.capture.width, snapshot.capture.height,
-					snapshot.capture.textureFormat, (unsigned long long)snapshot.capture.picturesCaptured);
+		ImGui::EndTable();
 	}
+}
+
+// Docks the three panels as a stack: Connection, Status under it, and Picture
+// at the bottom. Windows docked anywhere else, or pulled out, come back.
+void buildDefaultLayout(ImGuiID dockspaceId, const ImVec2& size)
+{
+	ImGui::DockBuilderRemoveNode(dockspaceId);
+	ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+	ImGui::DockBuilderSetNodeSize(dockspaceId, size);
+
+	// Status takes the node that is left, which is the one that grows into the
+	// room a panel leaves: the Picture panel's, once it is pulled out
+	ImGuiID statusId= dockspaceId;
+	const ImGuiID connectionId=
+		ImGui::DockBuilderSplitNode(statusId, ImGuiDir_Up, k_connectionHeightRatio, nullptr, &statusId);
+	const ImGuiID pictureId=
+		ImGui::DockBuilderSplitNode(statusId, ImGuiDir_Down, k_pictureHeightRatio, nullptr, &statusId);
+
+	ImGui::DockBuilderDockWindow(k_connectionPanel, connectionId);
+	ImGui::DockBuilderDockWindow(k_statusPanel, statusId);
+	ImGui::DockBuilderDockWindow(k_picturePanel, pictureId);
+	ImGui::DockBuilderFinish(dockspaceId);
 }
 
 void drawWindow(WindowState& state)
 {
-	const ImGuiViewport* viewport= ImGui::GetMainViewport();
+	bool isLayoutReset= false;
 
-	ImGui::SetNextWindowPos(viewport->WorkPos);
-	ImGui::SetNextWindowSize(viewport->WorkSize);
-	ImGui::Begin("MikanTap", nullptr,
-				 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-
-	drawSettings(state);
-	drawConnectButton(state);
-
-	if (state.session != nullptr)
+	if (ImGui::BeginMainMenuBar())
 	{
-		int width= 0;
-		int height= 0;
-
-		if (state.session->getPreview(state.previewSerial, state.previewPixels, width, height))
+		if (ImGui::BeginMenu("View"))
 		{
-			state.preview.update(state.previewPixels, width, height);
+			isLayoutReset= ImGui::MenuItem("Reset layout");
+			ImGui::EndMenu();
 		}
 
-		drawStatus(state.session->getSnapshot());
-		ImGui::SeparatorText("Picture");
-		state.preview.draw();
+		ImGui::EndMainMenuBar();
+	}
+
+	// The panels dock into the whole of the main window. The first run, which
+	// has no saved layout, gets the default one.
+	const ImGuiViewport* viewport= ImGui::GetMainViewport();
+	const ImGuiID dockspaceId= ImGui::GetID("MikanTapDockspace");
+
+	if (isLayoutReset || ImGui::DockBuilderGetNode(dockspaceId) == nullptr)
+	{
+		buildDefaultLayout(dockspaceId, viewport->WorkSize);
+	}
+
+	ImGui::DockSpaceOverViewport(dockspaceId, viewport);
+
+	// No panel has a close button, so none can be lost
+	if (ImGui::Begin(k_connectionPanel, nullptr, ImGuiWindowFlags_NoCollapse))
+	{
+		drawSettings(state);
+		drawConnectButton(state);
+	}
+
+	ImGui::End();
+
+	if (ImGui::Begin(k_statusPanel, nullptr, ImGuiWindowFlags_NoCollapse))
+	{
+		if (state.session != nullptr)
+		{
+			drawStatus(state.session->getSnapshot());
+		}
+		else
+		{
+			ImGui::TextDisabled("Not connected.");
+		}
+	}
+
+	ImGui::End();
+
+	// A picture nobody can see, in a tab behind another, is not copied
+	if (ImGui::Begin(k_picturePanel, nullptr,
+					 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+	{
+		if (state.session != nullptr)
+		{
+			int width= 0;
+			int height= 0;
+
+			if (state.session->getPreview(state.previewSerial, state.previewPixels, width, height))
+			{
+				state.preview.update(state.previewPixels, width, height);
+			}
+
+			state.preview.draw();
+		}
+		else
+		{
+			ImGui::TextDisabled("Not connected.");
+		}
 	}
 
 	ImGui::End();
@@ -477,6 +651,12 @@ int runWindowLoop()
 	ImGuiIO& io= ImGui::GetIO();
 	io.IniFilename= iniPath.empty() ? nullptr : iniPath.c_str();
 	io.ConfigFlags|= ImGuiConfigFlags_NavEnableKeyboard;
+	// Both are set before the first frame, which is when the saved layout and
+	// the pulled-out panels' windows are read back
+	io.ConfigFlags|= ImGuiConfigFlags_DockingEnable;
+	io.ConfigFlags|= ImGuiConfigFlags_ViewportsEnable;
+	// A drag that starts on the picture moves nothing
+	io.ConfigWindowsMoveFromTitleBarOnly= true;
 
 	applyTapStyle();
 	loadTapFont();
@@ -526,6 +706,10 @@ int runWindowLoop()
 		g_d3d.context->OMSetRenderTargets(1, &renderTarget, nullptr);
 		g_d3d.context->ClearRenderTargetView(renderTarget, clearColor);
 		ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+
+		// The panels pulled out of the main window, each an OS window of its own
+		ImGui::UpdatePlatformWindows();
+		ImGui::RenderPlatformWindowsDefault();
 
 		g_d3d.swapChain->Present(1, 0);
 	}
