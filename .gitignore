@@ -69,6 +69,9 @@ Testing/
 
 # Downloaded dependencies and run output
 deps/
+
+# The release zip tools/package.py writes
+/dist/
 ice.txt
 *.csv
 

@@ -18,6 +18,13 @@ This repository holds the libraries that do that, the MikanTap app that a person
 - `cmake/`: how the build finds libdatachannel and builds the parts of the Spout SDK it uses.
 - `thirdparty/`: Dear ImGui, the nlohmann JSON header and the font the app's window is drawn in. They are in git.
 - `deps/`: the downloaded dependencies. Not in git.
+- `tools/package.py`: assembles the release zip from a built tree.
+
+## Getting MikanTap
+
+A release is a zip on the [releases page](https://github.com/MikanXR/MikanTap/releases), `MikanTap_<version>_Win64.zip`. Extract it into a folder of its own and run `MikanTap.exe`. Nothing needs installing. The zip also holds `spoutpattern.exe`, a test sender, and the licenses of what it carries.
+
+The rest of this page is for building it.
 
 ## Setup
 
@@ -62,6 +69,33 @@ ctest --test-dir build -C Release --output-on-failure
 ```
 
 The tests use no network beyond the machine's own addresses. `test_tap_video` runs the Microsoft software H.264 encoder and decoder, which Windows 10 and 11 carry.
+
+## Releasing
+
+The version is the `VERSION` of the `project()` call in `CMakeLists.txt`. `MikanTap.exe --version` prints it, the window shows it in its menu bar, and the file's properties carry it.
+
+To cut a release, set the version, commit, and push a tag `v<version>`. The Release workflow then:
+
+- refuses a tag that does not match the version
+- builds with the official icon from the private `MikanXR/MikanBranding` repository, read through the `MIKAN_BRANDING_DEPLOY_KEY` secret, and refuses a tagged release without it
+- runs the tests
+- assembles the zip with `tools/package.py`
+- extracts the zip and runs both programs from it
+- drafts a GitHub release with the zip attached
+
+The draft is published by hand, after its notes and its zip have been read. A manual run of the workflow is a dry run: it does everything but the tag check and the draft, and leaves the zip as a workflow artifact.
+
+```
+gh workflow run release.yml
+```
+
+The same zip is made by hand from a built tree:
+
+```
+python tools/package.py --build-dir build
+```
+
+It writes `dist/MikanTap_<version>_Win64.zip`. The zip is an allowlist: the two programs, `datachannel.dll`, the three VC++ runtime DLLs they import, `LICENSE`, `NOTICE.md`, a `README.txt` and the license texts. A release is not code signed, so Windows warns about it the first time it is run.
 
 ## The MikanTap app
 
@@ -148,7 +182,7 @@ build\tools\spoutpattern\Release\spoutpattern.exe --verify --name MikanTapPatter
 
 ## Licenses
 
-MikanTap is under the license in `LICENSE`. The code it carries or compiles in from others is under its own license:
+MikanTap is under the license in `LICENSE`. The code it carries or compiles in from others is under its own license. `NOTICE.md` is the list a release ships, with libdatachannel and the libraries inside its DLL.
 
 - `spoutpattern` and the app compile in source from the Spout SDK, which is under the BSD 2-Clause license in `deps/Spout2-2.007h/LICENSE`.
 - Dear ImGui 1.92.9, in `thirdparty/imgui`, is under the MIT license in `thirdparty/imgui/LICENSE.txt`. The copy holds its core and its Win32 and Direct3D 11 backends.
