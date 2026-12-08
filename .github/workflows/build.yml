@@ -1,0 +1,74 @@
+name: Build and test
+
+# Builds the release configuration on Windows and runs the tests, which use no network
+# beyond the machine's own addresses, no graphics card and no window. A change that
+# touches only docs runs nothing.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'tools/release_readme.txt'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'tools/release_readme.txt'
+
+permissions:
+  contents: read
+
+# A newer push to a branch or pull request replaces the run in flight for it
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    # Visual Studio 2026, pinned by the explicit label, as the release workflow builds
+    runs-on: windows-2025-vs2026
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # SetupDeps_x64.bat is the one place dependency versions are pinned, so its hash is
+      # the cache key, which the release workflow shares.
+      - name: Cache dependencies
+        id: cache-deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps
+          key: deps-${{ runner.os }}-${{ hashFiles('SetupDeps_x64.bat') }}
+
+      - name: Fetch dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          call SetupDeps_x64.bat < NUL
+          if %ERRORLEVEL% NEQ 0 (
+            echo SetupDeps_x64.bat failed
+            exit /b 1
+          )
+
+      # No official branding: this build reads no secret, so a pull request from a fork
+      # builds the same way.
+      - name: Configure
+        shell: cmd
+        run: |
+          cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+          if %ERRORLEVEL% NEQ 0 (
+            echo CMake configure failed
+            exit /b 1
+          )
+
+      - name: Build
+        shell: cmd
+        run: |
+          cmake --build build --config Release --parallel
+          if %ERRORLEVEL% NEQ 0 (
+            echo Build failed
+            exit /b 1
+          )
+
+      - name: Run the tests
+        shell: cmd
+        run: ctest --test-dir build -C Release --output-on-failure
