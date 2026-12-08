@@ -51,7 +51,9 @@ public:
 
 	// Spout opens a Direct3D 11 device of its own, on the first capture(), and
 	// moves it to the graphics adapter the sender is on.
-	explicit SpoutCapture(std::string senderName);
+	// A sender wider than maxWidth is not captured, and reads as too wide. 0 is
+	// the widest picture that can be sent.
+	explicit SpoutCapture(std::string senderName, int maxWidth= 0);
 	~SpoutCapture();
 
 	SpoutCapture(const SpoutCapture&)= delete;
@@ -69,5 +71,6 @@ private:
 	class Impl;
 	std::unique_ptr<Impl> m_impl;
 	CaptureStatus m_status;
+	int m_maxWidth;
 };
 } // namespace mikantap::app

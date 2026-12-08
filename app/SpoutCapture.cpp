@@ -122,8 +122,9 @@ std::vector<std::string> SpoutCapture::listSenders()
 	return names;
 }
 
-SpoutCapture::SpoutCapture(std::string senderName)
+SpoutCapture::SpoutCapture(std::string senderName, int maxWidth)
 	: m_impl(std::make_unique<Impl>())
+	, m_maxWidth(maxWidth > 0 ? maxWidth : k_maxPictureWidth)
 {
 	m_status.senderName= std::move(senderName);
 }
@@ -182,7 +183,7 @@ bool SpoutCapture::capture(std::vector<uint8_t>& outPixels, int& outWidth, int& 
 		{
 			m_status.state= CaptureState::unsupportedFormat;
 		}
-		else if (m_status.width > k_maxPictureWidth)
+		else if (m_status.width > m_maxWidth)
 		{
 			m_status.state= CaptureState::tooWide;
 		}

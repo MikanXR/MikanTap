@@ -13,6 +13,7 @@ This repository holds the libraries that do that, the MikanTap app that a person
 - `tests/`: the tests, one executable for each group, run by CTest.
 - `tools/taptest/`: measures a link between two machines, and the encoders with no network.
 - `tools/spoutpattern/`: publishes a Spout sender that carries the test picture.
+- `tools/clientbench/`: keeps a Mikan client's color, depth and shadow senders on disk, and measures depth through candidate atlas layouts, an encoder and the decoder.
 - `tools/get_ice_servers.py`: writes a file of short-lived ICE servers for `taptest`.
 - `branding/generic/`: the icon the app builds with, a plain juice carton, as `icon.svg` and the `icon.ico` made from it.
 - `cmake/`: how the build finds libdatachannel and builds the parts of the Spout SDK it uses.

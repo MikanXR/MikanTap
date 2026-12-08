@@ -41,6 +41,7 @@ if(MIKANTAP_BUILD_TOOLS)
 
 	if(WIN32)
 		add_subdirectory(tools/spoutpattern)
+		add_subdirectory(tools/clientbench)
 	endif()
 endif()
 
