@@ -532,6 +532,12 @@ void drawWindow(WindowState& state)
 			ImGui::EndMenu();
 		}
 
+		// The version at the right end, where a person can read it out
+		const char* version= "MikanTap " MIKANTAP_VERSION;
+
+		ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(version).x - ImGui::GetStyle().ItemSpacing.x);
+		ImGui::TextDisabled("%s", version);
+
 		ImGui::EndMainMenuBar();
 	}
 

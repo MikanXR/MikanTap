@@ -61,7 +61,8 @@ message(STATUS "Branding: ${MIKANTAP_BRANDING_PATH}")
 set(MIKANTAP_UI_FONT "${PROJECT_SOURCE_DIR}/thirdparty/fonts/MochiyPopOne/MochiyPopOne-Regular.ttf")
 
 # The icon and the font are compiled into the executable through this resource
-# script, so neither is copied beside it.
+# script, so neither is copied beside it. The script also carries the version
+# Explorer shows for the file.
 set(MIKANTAP_RESOURCES_RC ${CMAKE_CURRENT_BINARY_DIR}/MikanTap.rc)
 configure_file(MikanTap.rc.in ${MIKANTAP_RESOURCES_RC} @ONLY)
 # The resource compiler does not report either file as an input of the script.
@@ -80,6 +81,7 @@ add_executable(MikanTap
 )
 
 mikantap_set_warnings(MikanTap)
+target_compile_definitions(MikanTap PRIVATE MIKANTAP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(MikanTap PRIVATE
 	mikantap_codec
 	mikantap_imgui

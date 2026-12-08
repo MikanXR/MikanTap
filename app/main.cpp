@@ -26,11 +26,15 @@ struct CommandLine
 
 void printUsage()
 {
-	std::printf("MikanTap                       open the window\n"
+	std::printf("MikanTap " MIKANTAP_VERSION "\n"
+				"\n"
+				"MikanTap                       open the window\n"
 				"MikanTap --headless --code <code> --sender <name> [options]\n"
 				"                               send a Spout sender to an editor with no window\n"
 				"MikanTap --headless --capture-check --sender <name> --seconds <n>\n"
 				"                               only read the sender and print the test picture's frame index\n"
+				"MikanTap --version             print the version\n"
+				"MikanTap --help                print this\n"
 				"\n"
 				"  --relay <url>          default %s\n"
 				"  --name <display name>  the name the editor shows, default the computer's name\n"
@@ -112,6 +116,20 @@ bool parseCommandLine(int argc, char** argv, CommandLine& commandLine)
 
 int main(int argc, char** argv)
 {
+	// Answered before anything else is read, and with no window or graphics
+	// card, so it also tells whether the program starts at all
+	if (argc == 2 && std::string(argv[1]) == "--version")
+	{
+		std::printf("MikanTap " MIKANTAP_VERSION "\n");
+		return 0;
+	}
+
+	if (argc == 2 && std::string(argv[1]) == "--help")
+	{
+		printUsage();
+		return 0;
+	}
+
 	CommandLine commandLine;
 
 	if (!parseCommandLine(argc, argv, commandLine))

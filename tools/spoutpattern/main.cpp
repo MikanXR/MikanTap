@@ -51,6 +51,7 @@ void printUsage()
 {
 	std::printf("spoutpattern [options]             publish a Spout sender carrying the RGBA test picture\n"
 				"spoutpattern --verify [options]    open the named sender and report one of its frames\n"
+				"spoutpattern --help                print this\n"
 				"\n"
 				"  --name <sender name>           default MikanTapPattern\n"
 				"  --size <w>x<h>                 picture size, default 1280x720\n"
@@ -306,6 +307,12 @@ int runVerify(const Options& options)
 
 int main(int argc, char** argv)
 {
+	if (argc == 2 && std::string(argv[1]) == "--help")
+	{
+		printUsage();
+		return 0;
+	}
+
 	Options options;
 
 	if (!parseOptions(argc, argv, options))
