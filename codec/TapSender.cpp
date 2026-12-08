@@ -1,6 +1,7 @@
 #include "TapVideo.h"
 
 #include "Clock.h"
+#include "EncoderBudget.h"
 #include "VideoCodec.h"
 
 #include <windows.h>
@@ -91,6 +92,7 @@ public:
 		: m_settings(settings)
 		, m_callbacks(std::move(callbacks))
 		, m_targetKbps(settings.link.startKbps)
+		, m_budget(settings.fps)
 	{
 		m_settings.link.streamFormat= getStreamFormat(m_settings.layout);
 	}
@@ -184,12 +186,16 @@ public:
 			return;
 		}
 
-		const int targetKbps= m_targetKbps.load();
+		// The encoder shares a second's bits over its nominal frame rate, so
+		// pictures that come slower are given a larger second to share
+		m_budget.addPicture(nowMicros());
 
-		if (targetKbps != m_encoderKbps)
+		const int encoderKbps= m_budget.getEncoderKbps(m_targetKbps.load());
+
+		if (encoderKbps != m_encoderKbps)
 		{
-			m_encoder->setBitrate(targetKbps);
-			m_encoderKbps= targetKbps;
+			m_encoder->setBitrate(encoderKbps);
+			m_encoderKbps= encoderKbps;
 		}
 
 		if (m_isKeyframeNeeded.exchange(false))
@@ -265,7 +271,7 @@ private:
 			settings.width= m_atlasWidth;
 			settings.height= m_atlasHeight;
 			settings.fps= m_settings.fps;
-			settings.bitrateKbps= m_targetKbps.load();
+			settings.bitrateKbps= m_budget.getEncoderKbps(m_targetKbps.load());
 			settings.bufferFrames= name == "nvenc" ? k_nvencBufferFrames : 0;
 			// AMD's encoder keeps the bitrate it was opened at in constant
 			// bitrate mode, whatever it is asked for later. Peak constrained,
@@ -317,6 +323,7 @@ private:
 	int m_atlasWidth= 0;
 	int m_atlasHeight= 0;
 	int m_encoderKbps= 0;
+	EncoderBudget m_budget;
 	uint32_t m_nextFrameIndex= 0;
 
 	mutable std::mutex m_statsMutex;
