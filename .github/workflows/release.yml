@@ -1,0 +1,167 @@
+name: Release
+
+# Pushing a v<version> tag builds the release configuration on Windows and drafts a GitHub
+# release with MikanTap_<version>_Win64.zip attached. The draft is never published
+# automatically: the notes and the zip get a human read first.
+#
+# The build job uploads the zip as a workflow artifact, and the draft job, on a tag push
+# only, collects it. A manual run is a dry run: it builds, tests, packages, checks and
+# uploads the same zip as a workflow artifact, but skips the tag check and the draft
+# release, so it publishes nothing.
+# gh workflow run release.yml
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-windows:
+    # Visual Studio 2026, pinned by the explicit label
+    runs-on: windows-2025-vs2026
+
+    env:
+      # A step cannot read a secret in its condition, so the branding checkout tests this
+      HAS_BRANDING_KEY: ${{ secrets.MIKAN_BRANDING_DEPLOY_KEY != '' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The zip is named after the VERSION of the project() call in CMakeLists.txt and
+      # the release after the pushed tag. Refuse a release where the two disagree.
+      - name: Check the tag against CMakeLists.txt
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          expected="v$(python tools/package.py --print-version)"
+          if [ "$expected" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match CMakeLists.txt, which says $expected."
+            echo "Set the project VERSION in CMakeLists.txt or retag, then push again."
+            exit 1
+          fi
+          echo "Tag $GITHUB_REF_NAME matches CMakeLists.txt"
+
+      # SetupDeps_x64.bat is the one place dependency versions are pinned, so its hash is
+      # the cache key, which the build workflow shares.
+      - name: Cache dependencies
+        id: cache-deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps
+          key: deps-${{ runner.os }}-${{ hashFiles('SetupDeps_x64.bat') }}
+
+      - name: Fetch dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        shell: cmd
+        run: |
+          call SetupDeps_x64.bat < NUL
+          if %ERRORLEVEL% NEQ 0 (
+            echo SetupDeps_x64.bat failed
+            exit /b 1
+          )
+
+      # The MikanTap icon is not part of this repository. A run without the key, a
+      # fork's for one, builds with the generic icon. The checkout sits outside deps so
+      # it never enters that cache. CMake picks it up from here.
+      - name: Checkout branding
+        if: env.HAS_BRANDING_KEY == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MikanXR/MikanBranding
+          ref: v3
+          ssh-key: ${{ secrets.MIKAN_BRANDING_DEPLOY_KEY }}
+          path: branding/official
+          persist-credentials: false
+
+      - name: Require branding for a tagged release
+        if: github.repository_owner == 'MikanXR' && startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          if [ ! -f branding/official/mikantap/icon.ico ]; then
+            echo "::error::A tagged MikanTap release needs the branding checkout, and it is missing. Check the MIKAN_BRANDING_DEPLOY_KEY secret."
+            exit 1
+          fi
+
+      - name: Configure
+        shell: cmd
+        run: |
+          cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+          if %ERRORLEVEL% NEQ 0 (
+            echo CMake configure failed
+            exit /b 1
+          )
+
+      - name: Build
+        shell: cmd
+        run: |
+          cmake --build build --config Release --parallel
+          if %ERRORLEVEL% NEQ 0 (
+            echo Build failed
+            exit /b 1
+          )
+
+      - name: Run the tests
+        shell: cmd
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package
+        shell: bash
+        run: python tools/package.py --build-dir build --out dist
+
+      # Extract the zip and run both programs from the extracted folder, each with a
+      # flag that needs no graphics card or window. They prove each starts from the zip
+      # alone, which is to say that every DLL it imports is there.
+      - name: Smoke test the zip
+        shell: bash
+        run: |
+          mkdir smoke
+          python -c "import glob, zipfile; zipfile.ZipFile(glob.glob('dist/MikanTap_*_Win64.zip')[0]).extractall('smoke')"
+          test -f smoke/MikanTap.exe || { echo "MikanTap.exe is not at the zip root"; exit 1; }
+          cd smoke
+          expected="MikanTap $(python ../tools/package.py --print-version)"
+          actual="$(./MikanTap.exe --version | tr -d '\r')"
+          if [ "$actual" != "$expected" ]; then
+            echo "MikanTap.exe --version printed '$actual', expected '$expected'"
+            exit 1
+          fi
+          echo "$actual"
+          ./spoutpattern.exe --help
+
+      # The draft job takes the zip from here, and a dry run stops here
+      - name: Upload release artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: MikanTap-Release-Windows
+          path: dist/MikanTap_*_Win64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  draft-release:
+    if: github.event_name == 'push'
+    needs: [release-windows]
+    runs-on: ubuntu-24.04
+
+    # Creates a release object on this repository
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download the release artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: MikanTap-Release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Draft the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" \
+            dist/MikanTap_*_Win64.zip \
+            --repo "$GITHUB_REPOSITORY" --draft --generate-notes --verify-tag
