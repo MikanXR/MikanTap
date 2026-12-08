@@ -89,6 +89,7 @@ AppSettings loadAppSettings(const std::string& folder)
 		readString(document, "relayUrl", settings.relayUrl);
 		readString(document, "displayName", settings.displayName);
 		readString(document, "lastSender", settings.lastSender);
+		readString(document, "lastLobbyCode", settings.lastLobbyCode);
 	}
 
 	return settings;
@@ -106,6 +107,7 @@ void saveAppSettings(const std::string& folder, const AppSettings& settings)
 	document["relayUrl"]= settings.relayUrl;
 	document["displayName"]= settings.displayName;
 	document["lastSender"]= settings.lastSender;
+	document["lastLobbyCode"]= settings.lastLobbyCode;
 
 	std::ofstream file(makeSettingsPath(folder));
 	file << document.dump(1, '\t') << "\n";

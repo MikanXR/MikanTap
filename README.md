@@ -109,6 +109,8 @@ build\app\Release\MikanTap.exe
 2. In MikanTap, type the lobby code, pick the Spout sender, and press Connect.
 3. Accept the client in the editor when it asks.
 
+A source set to keep its invitation open has a code that stays the same from one session to the next. MikanTap remembers the last code it connected with, so a second time is Connect alone. When the editor is not running yet, the Status panel reads "Waiting for the editor" and MikanTap tries again every five seconds until the editor has opened the invitation. A code no editor holds ends the attempt at once.
+
 The window has three panels:
 
 - **Connection**: the relay, your name, the lobby code, the Spout sender, and Connect
@@ -117,7 +119,7 @@ The window has three panels:
 
 The Status panel says so plainly when the link is too slow to carry the picture.
 
-A panel docks wherever its tab is dragged, and a tab dragged out of the window becomes a window of its own, which is how the picture goes to another monitor. View, Reset layout puts every panel back. MikanTap keeps the layout in `%APPDATA%\MikanTap\imgui.ini`, and the relay, your name and the last sender in `%APPDATA%\MikanTap\settings.json`.
+A panel docks wherever its tab is dragged, and a tab dragged out of the window becomes a window of its own, which is how the picture goes to another monitor. View, Reset layout puts every panel back. MikanTap keeps the layout in `%APPDATA%\MikanTap\imgui.ini`, and the relay, your name, the last sender and the last lobby code in `%APPDATA%\MikanTap\settings.json`.
 
 The window is drawn at the scale of the primary monitor. A panel pulled onto a monitor of another scale keeps that size.
 

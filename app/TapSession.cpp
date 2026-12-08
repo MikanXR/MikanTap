@@ -20,6 +20,10 @@ constexpr uint16_t k_defaultStunPort= 3478;
 
 // How often the preview is copied out for the UI
 constexpr auto k_previewInterval= std::chrono::milliseconds(66);
+
+// How long a session waits before it tries again a lobby whose editor is
+// away. The relay takes 30 joins a minute from one address.
+constexpr auto k_editorAwayRetryInterval= std::chrono::seconds(5);
 } // namespace
 
 const char* describeLinkState(LinkState state, bool isAwaitingAccept)
@@ -39,10 +43,38 @@ const char* describeLinkState(LinkState state, bool isAwaitingAccept)
 	return "unknown";
 }
 
+const char* describeLink(const TapSessionSnapshot& snapshot)
+{
+	return snapshot.isWaitingForEditor ? "waiting for the editor"
+									   : describeLinkState(snapshot.linkState, snapshot.isAwaitingAccept);
+}
+
 TapSession::TapSession(const TapSessionSettings& settings)
 	: m_settings(settings)
 {
 	m_capture= std::make_unique<SpoutCapture>(m_settings.senderName);
+
+	{
+		std::lock_guard<std::mutex> lock(m_snapshotMutex);
+		m_snapshot.isRunning= true;
+	}
+
+	openLink();
+	m_worker= std::thread([this] { runWorker(); });
+}
+
+// Joins the lobby with a new link. The one before, when there was one, is
+// gone before the new one starts, and so is whatever it had queued.
+void TapSession::openLink()
+{
+	m_sender.reset();
+
+	{
+		std::lock_guard<std::mutex> lock(m_eventMutex);
+		m_linkStates.clear();
+	}
+
+	m_linkState= LinkState::waiting;
 
 	TapSenderSettings senderSettings;
 	IceServer stunServer;
@@ -60,14 +92,8 @@ TapSession::TapSession(const TapSessionSettings& settings)
 	// The editor sends nothing this end acts on, so the message callback is left unset
 	callbacks.onStateChanged= [this](LinkState state) { queueLinkState(state); };
 
-	{
-		std::lock_guard<std::mutex> lock(m_snapshotMutex);
-		m_snapshot.isRunning= true;
-	}
-
 	m_sender= TapSender::create(std::make_unique<RelaySignaling>(m_settings.relayUrl), m_settings.lobbyCode,
 								senderSettings, std::move(callbacks));
-	m_worker= std::thread([this] { runWorker(); });
 }
 
 TapSession::~TapSession() { stop(); }
@@ -122,6 +148,7 @@ void TapSession::runWorker()
 	while (!m_isStopping.load())
 	{
 		handleLinkStates();
+		waitForEditor();
 		capturePicture();
 		submitPicture();
 		updateSnapshot();
@@ -165,6 +192,44 @@ void TapSession::handleLinkStates()
 		{
 			m_hasConnected= true;
 		}
+
+		// The lobby was entered, so the editor is there.
+		if (state == LinkState::connecting || state == LinkState::connected)
+		{
+			m_isWaitingForEditor= false;
+		}
+	}
+}
+
+// A link that ended because the editor has yet to open its lobby is not the
+// end of the session: the lobby is tried again after a wait. Any other end
+// stands.
+void TapSession::waitForEditor()
+{
+	if (m_linkState != LinkState::ended)
+	{
+		return;
+	}
+
+	const auto now= std::chrono::steady_clock::now();
+
+	if (m_sender->getStats().link.endKind != LinkEndKind::ownerAway)
+	{
+		m_isWaitingForEditor= false;
+		return;
+	}
+
+	if (!m_isWaitingForEditor)
+	{
+		m_isWaitingForEditor= true;
+		m_nextTryTime= now + k_editorAwayRetryInterval;
+		return;
+	}
+
+	if (now >= m_nextTryTime)
+	{
+		m_nextTryTime= now + k_editorAwayRetryInterval;
+		openLink();
 	}
 }
 
@@ -213,8 +278,10 @@ void TapSession::updateSnapshot()
 
 	m_snapshot.linkState= m_linkState;
 	m_snapshot.isAwaitingAccept= stats.link.isAwaitingAccept;
+	m_snapshot.isWaitingForEditor= m_isWaitingForEditor;
 	m_snapshot.hasConnected= m_hasConnected;
-	m_snapshot.endReason= stats.link.endReason;
+	// A wait for the editor is not an end, so it shows no reason for one.
+	m_snapshot.endReason= m_isWaitingForEditor ? std::string() : stats.link.endReason;
 	m_snapshot.isRelayed= stats.link.isRelayed;
 	m_snapshot.targetKbps= stats.link.targetKbps;
 	m_snapshot.actualKbps= stats.link.actualKbps;

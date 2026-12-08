@@ -26,6 +26,9 @@ class TapSender;
 // sent. The TapSender's callbacks arrive on its own threads, so they only
 // queue what they were told for the worker.
 //
+// A lobby whose editor is away is tried again every few seconds, each time
+// with a link of its own, until the editor is there or the session is stopped.
+//
 // The thread that made the session reads its state through getSnapshot() and
 // getPreview(), and may stop it at any time.
 
@@ -52,6 +55,9 @@ struct TapSessionSnapshot
 	LinkState linkState= LinkState::waiting;
 	// The tap has offered the connection and the person at the editor has yet to accept it
 	bool isAwaitingAccept= false;
+	// The lobby is a held one and the editor has not opened it. The session
+	// keeps trying, so this is not an end, whatever linkState reads.
+	bool isWaitingForEditor= false;
 	bool hasConnected= false;
 	std::string endReason;
 	bool isRelayed= false;
@@ -71,6 +77,8 @@ struct TapSessionSnapshot
 };
 
 const char* describeLinkState(LinkState state, bool isAwaitingAccept= false);
+// The link as the snapshot has it, a wait for the editor included
+const char* describeLink(const TapSessionSnapshot& snapshot);
 
 class TapSession
 {
@@ -95,8 +103,10 @@ public:
 
 private:
 	void queueLinkState(LinkState state);
+	void openLink();
 	void runWorker();
 	void handleLinkStates();
+	void waitForEditor();
 	void capturePicture();
 	void submitPicture();
 	void updateSnapshot();
@@ -113,6 +123,9 @@ private:
 	std::unique_ptr<SpoutCapture> m_capture;
 	LinkState m_linkState= LinkState::waiting;
 	bool m_hasConnected= false;
+	// The editor was away at the last try, and when the next try is due
+	bool m_isWaitingForEditor= false;
+	std::chrono::steady_clock::time_point m_nextTryTime;
 	std::vector<uint8_t> m_picture;
 	int m_pictureWidth= 0;
 	int m_pictureHeight= 0;

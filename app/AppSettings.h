@@ -14,6 +14,9 @@ struct AppSettings
 	std::string relayUrl= k_defaultRelayUrl;
 	std::string displayName;
 	std::string lastSender;
+	// The code last connected with. An editor that keeps its invitation open
+	// gives the same code each time, so it is offered again.
+	std::string lastLobbyCode;
 };
 
 // The name this end goes by when the person gave none: the computer's name

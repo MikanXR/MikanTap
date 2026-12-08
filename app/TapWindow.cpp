@@ -341,6 +341,8 @@ void drawConnectButton(WindowState& state)
 
 		if (ImGui::Button("Connect"))
 		{
+			// The code is kept with the rest, for the next run to offer.
+			state.settings.lastLobbyCode= code;
 			saveAppSettings(state.settingsFolder, state.settings);
 
 			TapSessionSettings settings;
@@ -451,13 +453,18 @@ void drawStatus(const TapSessionSnapshot& snapshot)
 
 			drawRow("Round trip", formatText("%.0f ms", snapshot.roundTripMs));
 		}
-		else if (snapshot.linkState == LinkState::ended)
+		else if (snapshot.linkState == LinkState::ended && !snapshot.isWaitingForEditor)
 		{
 			drawRow("State", "Ended: " + snapshot.endReason, true);
 		}
 		else
 		{
-			drawRow("State", capitalize(describeLinkState(snapshot.linkState, snapshot.isAwaitingAccept)));
+			drawRow("State", capitalize(describeLink(snapshot)));
+
+			if (snapshot.isWaitingForEditor)
+			{
+				drawRow("", "The editor has not opened this invitation yet. This keeps trying until it has.");
+			}
 		}
 
 		ImGui::EndTable();
@@ -647,6 +654,7 @@ int runWindowLoop()
 	WindowState state;
 	state.settingsFolder= getSettingsFolder();
 	state.settings= loadAppSettings(state.settingsFolder);
+	state.lobbyCode= state.settings.lastLobbyCode;
 	refreshSenders(state);
 
 	// ImGui keeps a pointer to the file name, so it lives as long as ImGui.
