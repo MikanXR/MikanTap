@@ -128,6 +128,7 @@ void LinkBase::start(const std::string& lobbyCode)
 			{
 				if (state() != LinkState::ended)
 				{
+					noteLobby(entry);
 					handleEntered(entry);
 				}
 			});
@@ -164,23 +165,28 @@ void LinkBase::start(const std::string& lobbyCode)
 	callbacks.onIceServers= [this](const std::vector<IceServer>& servers)
 	{ m_control.post([this, servers] { handleIceServers(servers); }); };
 
-	callbacks.onClosed= [this](const std::string& reason)
+	callbacks.onClosed= [this](const std::string& reason, SignalingCloseKind kind)
 	{
 		m_control.post(
-			[this, reason]
+			[this, reason, kind]
 			{
 				m_isSignalingOpen= false;
 
 				if (state() == LinkState::waiting || state() == LinkState::connecting)
 				{
-					end("the lobby closed: " + reason);
+					end("the lobby closed: " + reason,
+						kind == SignalingCloseKind::ownerAway ? LinkEndKind::ownerAway : LinkEndKind::other);
 				}
 			});
 	};
 
 	m_signaling->setCallbacks(std::move(callbacks));
 
-	if (m_role == Role::receiver)
+	if (m_role == Role::receiver && !m_settings.holdSecret.empty())
+	{
+		m_signaling->openHeldLobby(m_settings.heldCode, m_settings.holdSecret, m_settings.displayName);
+	}
+	else if (m_role == Role::receiver)
 	{
 		m_signaling->createLobby(m_settings.displayName);
 	}
@@ -260,6 +266,8 @@ LinkStats LinkBase::baseStats() const
 	stats.isAwaitingAccept=
 		m_role == Role::sender && stats.state == LinkState::connecting && !m_isConnectDeadlineArmed.load();
 	stats.endReason= m_endReason;
+	stats.endKind= m_endKind;
+	stats.isLobbyHeld= m_isLobbyHeld;
 	stats.isRelayed= m_isRelayed;
 	stats.localAddress= m_localAddress;
 	stats.remoteAddress= m_remoteAddress;
@@ -281,7 +289,13 @@ void LinkBase::setState(LinkState newState)
 	}
 }
 
-void LinkBase::end(const std::string& reason)
+void LinkBase::noteLobby(const LobbyEntry& entry)
+{
+	std::lock_guard<std::mutex> lock(m_statsMutex);
+	m_isLobbyHeld= entry.isHeld;
+}
+
+void LinkBase::end(const std::string& reason, LinkEndKind kind)
 {
 	if (state() == LinkState::ended)
 	{
@@ -291,6 +305,7 @@ void LinkBase::end(const std::string& reason)
 	{
 		std::lock_guard<std::mutex> lock(m_statsMutex);
 		m_endReason= reason;
+		m_endKind= kind;
 	}
 
 	// Tell the other end, so it does not have to wait to notice.

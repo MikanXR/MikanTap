@@ -10,9 +10,12 @@
 
 namespace mikantap::relay
 {
-constexpr uint16_t k_protocolVersion= 2;
-// The version before servers could be asked for
-constexpr uint16_t k_protocolVersionWithoutTurn= 1;
+constexpr uint16_t k_protocolVersion= 3;
+// The oldest version this client speaks, the first with servers to ask for,
+// and the first with held lobbies
+constexpr uint16_t k_oldestProtocolVersion= 1;
+constexpr uint16_t k_turnProtocolVersion= 2;
+constexpr uint16_t k_holdProtocolVersion= 3;
 
 constexpr uint8_t k_frameHello= 0x01;
 constexpr uint8_t k_frameTurnRequest= 0x04;
@@ -25,13 +28,21 @@ constexpr uint8_t k_frameClosed= 0x8E;
 constexpr uint8_t k_frameError= 0x8F;
 
 constexpr uint8_t k_closedBadVersion= 3;
+constexpr uint8_t k_closedOwnerAway= 8;
+constexpr uint8_t k_closedNotHeld= 9;
 constexpr uint8_t k_errorTurnUnavailable= 3;
+
+// The flags a hello and a welcome end with from the version with held lobbies
+constexpr uint8_t k_helloFlagHold= 0x01;
+constexpr uint8_t k_welcomeFlagHeld= 0x01;
 
 constexpr size_t k_secretSize= 32;
 
 using Frame= std::vector<uint8_t>;
 
-Frame buildHello(uint16_t version, const uint8_t* secret, uint8_t memberCap, const std::string& name);
+// The flags are written from the version with held lobbies on, and left out
+// of a hello of an earlier version.
+Frame buildHello(uint16_t version, const uint8_t* secret, uint8_t memberCap, const std::string& name, uint8_t flags= 0);
 Frame buildTurnRequest();
 Frame buildReliable(uint64_t member, const std::string& payload);
 
@@ -54,4 +65,8 @@ bool parseNotice(const Frame& frame, uint8_t type, uint8_t& code, std::string& t
 
 // A lobby's code is its 40-bit id as 8 characters, most significant first.
 std::string codeOfLobby(uint64_t lobbyId);
+
+// Reads a member's secret from 64 hexadecimal characters into k_secretSize
+// bytes. False when the text is anything else.
+bool parseSecret(const std::string& hex, uint8_t* secret);
 } // namespace mikantap::relay

@@ -26,10 +26,14 @@ struct Member
 	bool isInCallback= false;
 };
 
+// A held lobby keeps its entry, with no owner and no members, after its owner
+// leaves, until its secret opens it again or its hold lapses.
 struct Lobby
 {
 	uint64_t ownerId= 0;
 	std::vector<uint64_t> members;
+	// Empty for a lobby that is not held
+	std::string holdSecret;
 };
 } // namespace
 
@@ -86,17 +90,17 @@ struct InMemorySignalingHub::State
 	}
 
 	// Tells a member its lobby is gone and stops delivering to it.
-	void deliverClosed(uint64_t memberId, const std::string& reason)
+	void deliverClosed(uint64_t memberId, const std::string& reason, SignalingCloseKind kind= SignalingCloseKind::other)
 	{
 		deliver(memberId,
-				[&reason](const ISignaling::Callbacks& callbacks) -> std::function<void()>
+				[&reason, kind](const ISignaling::Callbacks& callbacks) -> std::function<void()>
 				{
 					if (!callbacks.onClosed)
 					{
 						return {};
 					}
 
-					return [onClosed= callbacks.onClosed, reason] { onClosed(reason); };
+					return [onClosed= callbacks.onClosed, reason, kind] { onClosed(reason, kind); };
 				});
 
 		std::lock_guard<std::mutex> lock(mutex);
@@ -135,13 +139,18 @@ struct InMemorySignalingHub::State
 				}
 			}
 
-			if (wasOwner)
+			if (!wasOwner)
+			{
+				lobby->second.members= others;
+			}
+			else if (lobby->second.holdSecret.empty())
 			{
 				lobbies.erase(lobby);
 			}
 			else
 			{
-				lobby->second.members= others;
+				lobby->second.ownerId= 0;
+				lobby->second.members.clear();
 			}
 		}
 
@@ -225,6 +234,48 @@ public:
 			});
 	}
 
+	void openHeldLobby(const std::string& code, const std::string& secret, const std::string&) override
+	{
+		m_state->worker.post(
+			[state= m_state.get(), id= m_id, code, secret]
+			{
+				LobbyEntry entry;
+				uint8_t parsed[relay::k_secretSize];
+
+				if (!relay::parseSecret(secret, parsed))
+				{
+					state->deliverClosed(id, "the lobby's secret is not 64 hexadecimal characters");
+					return;
+				}
+
+				{
+					std::lock_guard<std::mutex> lock(state->mutex);
+					const auto member= state->members.find(id);
+
+					if (member == state->members.end() || member->second.isClosed || !member->second.lobbyCode.empty())
+					{
+						return;
+					}
+
+					const auto held= state->lobbies.find(code);
+
+					// The code is this secret's while its owner is away, and
+					// no one's to take otherwise.
+					entry.code=
+						held != state->lobbies.end() && held->second.ownerId == 0 && held->second.holdSecret == secret
+							? code
+							: relay::codeOfLobby(state->nextLobbyId++);
+					entry.ownId= id;
+					entry.ownerId= id;
+					entry.isHeld= true;
+					member->second.lobbyCode= entry.code;
+					state->lobbies[entry.code]= Lobby{id, {id}, secret};
+				}
+
+				deliverEntered(state, id, entry);
+			});
+	}
+
 	void joinLobby(const std::string& code, const std::string&) override
 	{
 		m_state->worker.post(
@@ -232,6 +283,7 @@ public:
 			{
 				LobbyEntry entry;
 				std::string refusal;
+				SignalingCloseKind refusalKind= SignalingCloseKind::other;
 
 				{
 					std::lock_guard<std::mutex> lock(state->mutex);
@@ -248,6 +300,11 @@ public:
 					{
 						refusal= "no open lobby holds the code " + code;
 					}
+					else if (lobby->second.ownerId == 0)
+					{
+						refusal= "the lobby's owner is away";
+						refusalKind= SignalingCloseKind::ownerAway;
+					}
 					else if (lobby->second.members.size() >= k_memberCap)
 					{
 						refusal= "the lobby is full";
@@ -257,6 +314,7 @@ public:
 						entry.ownId= id;
 						entry.ownerId= lobby->second.ownerId;
 						entry.code= code;
+						entry.isHeld= !lobby->second.holdSecret.empty();
 						entry.otherMembers= lobby->second.members;
 						lobby->second.members.push_back(id);
 						member->second.lobbyCode= code;
@@ -265,7 +323,7 @@ public:
 
 				if (!refusal.empty())
 				{
-					state->deliverClosed(id, refusal);
+					state->deliverClosed(id, refusal, refusalKind);
 					return;
 				}
 
@@ -428,5 +486,22 @@ std::unique_ptr<ISignaling> InMemorySignalingHub::createMember()
 	}
 
 	return std::make_unique<InMemoryMember>(m_state, id);
+}
+
+void InMemorySignalingHub::lapseHold(const std::string& code)
+{
+	// Posted behind an owner's leaving that is still on its way, so the hold
+	// it leaves is the one that lapses.
+	m_state->worker.post(
+		[state= m_state.get(), code]
+		{
+			std::lock_guard<std::mutex> lock(state->mutex);
+			const auto lobby= state->lobbies.find(code);
+
+			if (lobby != state->lobbies.end() && lobby->second.ownerId == 0)
+			{
+				state->lobbies.erase(lobby);
+			}
+		});
 }
 } // namespace mikantap
