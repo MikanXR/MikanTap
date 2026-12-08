@@ -82,6 +82,9 @@ struct Receiver
 	Answer answer= Answer::accept;
 	std::string rejectReason;
 	std::string streamFormat;
+	// A secret makes the lobby a held one, opened under heldCode when it has one.
+	std::string holdSecret;
+	std::string heldCode;
 	std::unique_ptr<ReceiverLink> link;
 
 	void open(InMemorySignalingHub& hub, const ReceiverTestHooks* hooks= nullptr,
@@ -149,8 +152,11 @@ struct Receiver
 			frames.push_back(frame);
 		};
 
-		link= detail::createReceiverLink(hub.createMember(), makeSettings("editor", streamFormat), std::move(callbacks),
-										 hooks, protocolVersion);
+		LinkSettings settings= makeSettings("editor", streamFormat);
+		settings.holdSecret= holdSecret;
+		settings.heldCode= heldCode;
+
+		link= detail::createReceiverLink(hub.createMember(), settings, std::move(callbacks), hooks, protocolVersion);
 	}
 
 	std::string waitForLobbyCode()
@@ -725,6 +731,107 @@ void testLossyLink()
 	isSending= false;
 	flow.join();
 }
+
+void testHeldLobby()
+{
+	std::printf("a held lobby: the same code again, a tap that came early, a hold that ran out\n");
+
+	const std::string secret(64, 'a');
+	const std::string otherSecret(64, 'b');
+	InMemorySignalingHub hub;
+	std::string code;
+
+	{
+		Receiver first;
+		Receiver plain;
+
+		first.holdSecret= secret;
+		first.open(hub);
+		plain.open(hub);
+
+		code= first.waitForLobbyCode();
+		CHECK(code.size() == 8);
+		CHECK(first.link->getStats().isLobbyHeld);
+
+		CHECK(plain.waitForLobbyCode().size() == 8);
+		CHECK(!plain.link->getStats().isLobbyHeld);
+	}
+
+	// The editor is gone. A tap that comes for the code is told to wait, where
+	// a tap with a code no lobby has is told nothing it can act on.
+	{
+		Sender early;
+		Sender lost;
+
+		early.join(hub, code);
+		lost.join(hub, "ZZZZZZZZ");
+		CHECK(waitForState(*early.link, LinkState::ended, k_endTimeoutMs));
+		CHECK(waitForState(*lost.link, LinkState::ended, k_endTimeoutMs));
+		CHECK(early.link->getStats().endKind == LinkEndKind::ownerAway);
+		CHECK(lost.link->getStats().endKind == LinkEndKind::other);
+	}
+
+	// Another secret is given a code of its own, and takes nothing.
+	{
+		Receiver stranger;
+
+		stranger.holdSecret= otherSecret;
+		stranger.heldCode= code;
+		stranger.open(hub);
+
+		const std::string strangersCode= stranger.waitForLobbyCode();
+
+		CHECK(strangersCode.size() == 8 && strangersCode != code);
+		CHECK(stranger.link->getStats().isLobbyHeld);
+	}
+
+	// The secret that held the code opens it again, and the tap gets in.
+	{
+		Receiver again;
+		Sender sender;
+
+		again.holdSecret= secret;
+		again.heldCode= code;
+		again.open(hub);
+		CHECK(again.waitForLobbyCode() == code);
+		CHECK(again.link->getStats().isLobbyHeld);
+
+		sender.join(hub, code);
+		CHECK(waitForState(*sender.link, LinkState::connected, k_connectTimeoutMs));
+		CHECK(waitForState(*again.link, LinkState::connected, k_connectTimeoutMs));
+		CHECK(sender.link->getStats().isLobbyHeld);
+		CHECK(sender.link->getStats().endKind == LinkEndKind::none);
+
+		sender.sendFrames(0, 30);
+		CHECK(waitFor([&again] { return again.frameCount() >= 20; }, 5000));
+	}
+
+	// A hold that ran out costs a new code and nothing else.
+	hub.lapseHold(code);
+
+	{
+		Receiver late;
+
+		late.holdSecret= secret;
+		late.heldCode= code;
+		late.open(hub);
+
+		const std::string freshCode= late.waitForLobbyCode();
+
+		CHECK(freshCode.size() == 8 && freshCode != code);
+		CHECK(late.link->getStats().isLobbyHeld);
+	}
+
+	// A secret that is not one ends the link, with no lobby made.
+	{
+		Receiver bad;
+
+		bad.holdSecret= "not a secret";
+		bad.open(hub);
+		CHECK(waitForState(*bad.link, LinkState::ended, k_endTimeoutMs));
+		CHECK(bad.link->getStats().endKind == LinkEndKind::other);
+	}
+}
 } // namespace
 
 int main()
@@ -738,5 +845,6 @@ int main()
 	testReject();
 	testSlowAnswer();
 	testLossyLink();
+	testHeldLobby();
 	return finishTests("test_loopback");
 }

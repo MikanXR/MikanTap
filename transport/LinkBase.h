@@ -108,7 +108,9 @@ protected:
 
 	// Control thread only from here on
 	void setState(LinkState state);
-	void end(const std::string& reason);
+	void end(const std::string& reason, LinkEndKind kind= LinkEndKind::other);
+	// Notes what the lobby said of itself as this end entered it.
+	void noteLobby(const LobbyEntry& entry);
 	void sendSetup(char kind, const std::string& text);
 	void sendHello();
 	void sendReject(const std::string& reason);
@@ -169,6 +171,8 @@ private:
 
 	mutable std::mutex m_statsMutex;
 	std::string m_endReason;
+	LinkEndKind m_endKind= LinkEndKind::none;
+	bool m_isLobbyHeld= false;
 	bool m_isRelayed= false;
 	std::string m_localAddress;
 	std::string m_remoteAddress;

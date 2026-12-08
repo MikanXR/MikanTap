@@ -34,7 +34,7 @@ bool isRunOver(std::chrono::steady_clock::time_point start, int seconds)
 
 void printStatusLine(const TapSessionSnapshot& snapshot)
 {
-	std::printf("link %s%s", describeLinkState(snapshot.linkState, snapshot.isAwaitingAccept),
+	std::printf("link %s%s", describeLink(snapshot),
 				snapshot.linkState == LinkState::connected ? (snapshot.isRelayed ? " (relayed)" : " (direct)") : "");
 
 	if (snapshot.linkState == LinkState::connected)
@@ -91,7 +91,8 @@ int runHeadless(const HeadlessOptions& options)
 			printStatusLine(snapshot);
 		}
 
-		if (snapshot.linkState == LinkState::ended)
+		// A wait for the editor goes on for as long as the run does.
+		if (snapshot.linkState == LinkState::ended && !snapshot.isWaitingForEditor)
 		{
 			std::printf("the link ended: %s\n", snapshot.endReason.c_str());
 			result= 1;

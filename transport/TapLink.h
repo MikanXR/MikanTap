@@ -36,6 +36,17 @@ enum class LinkState
 	ended,
 };
 
+// Why a link ended, where its owner can act on it
+enum class LinkEndKind
+{
+	// The link has not ended
+	none,
+	other,
+	// The tap's end only: the lobby is a held one and the editor has not
+	// opened it. The same code can be joined once it has.
+	ownerAway,
+};
+
 struct LinkStats
 {
 	LinkState state= LinkState::waiting;
@@ -43,6 +54,10 @@ struct LinkStats
 	// is to say while the person at the editor has yet to accept it
 	bool isAwaitingAccept= false;
 	std::string endReason;
+	LinkEndKind endKind= LinkEndKind::none;
+	// True once the lobby is entered and its code is one that stays its
+	// owner's. On the editor's end it says the code it gives out will last.
+	bool isLobbyHeld= false;
 	// True when the stream crosses a TURN relay, false on a direct path
 	bool isRelayed= false;
 	std::string localAddress;
@@ -83,6 +98,15 @@ struct LinkSettings
 	// send it while setting up, and two ends that name different formats end
 	// the session with a reason, as two link versions do.
 	std::string streamFormat;
+	// The editor's end only. A secret of 64 hexadecimal characters, which the
+	// editor keeps and shows no one, makes the lobby a held one: its code
+	// stays this secret's between one link and the next. Empty for an
+	// ordinary lobby, whose code is new each time.
+	std::string holdSecret;
+	// The code a held lobby was last given, to open it under again. Empty for
+	// the first time. A code that is no longer held is replaced by a new one,
+	// which onLobbyReady tells.
+	std::string heldCode;
 };
 
 // What the receiving end knows about a frame before it is decoded
@@ -140,7 +164,8 @@ class ReceiverLink
 public:
 	struct Callbacks
 	{
-		// The lobby exists and this is the code a tap joins with
+		// The lobby exists and this is the code a tap joins with. getStats
+		// says from here on whether the code is a held one.
 		std::function<void(const std::string& lobbyCode)> onLobbyReady;
 		// A tap is in the lobby and wants to connect. Nothing of it is accepted
 		// until accept() is called.

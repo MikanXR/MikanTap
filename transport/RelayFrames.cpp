@@ -87,7 +87,7 @@ void appendU64(Frame& frame, uint64_t value)
 bool hasType(const Frame& frame, uint8_t type) { return !frame.empty() && frame[0] == type; }
 } // namespace
 
-Frame buildHello(uint16_t version, const uint8_t* secret, uint8_t memberCap, const std::string& name)
+Frame buildHello(uint16_t version, const uint8_t* secret, uint8_t memberCap, const std::string& name, uint8_t flags)
 {
 	// The relay takes a name of up to 63 bytes.
 	const size_t nameSize= name.size() < 63 ? name.size() : 63;
@@ -100,6 +100,12 @@ Frame buildHello(uint16_t version, const uint8_t* secret, uint8_t memberCap, con
 	frame.push_back(memberCap);
 	frame.push_back(uint8_t(nameSize));
 	frame.insert(frame.end(), name.begin(), name.begin() + ptrdiff_t(nameSize));
+
+	if (version >= k_holdProtocolVersion)
+	{
+		frame.push_back(flags);
+	}
+
 	return frame;
 }
 
@@ -146,6 +152,15 @@ bool parseWelcome(const Frame& frame, Welcome& welcome)
 		{
 			welcome.entry.otherMembers.push_back(member);
 		}
+	}
+
+	// The lobby's own data, which this client does not use
+	reader.skipDataList();
+	welcome.entry.isHeld= false;
+
+	if (welcome.version >= k_holdProtocolVersion)
+	{
+		welcome.entry.isHeld= (reader.u8() & k_welcomeFlagHeld) != 0;
 	}
 
 	return reader.ok();
@@ -236,5 +251,48 @@ std::string codeOfLobby(uint64_t lobbyId)
 	}
 
 	return code;
+}
+
+bool parseSecret(const std::string& hex, uint8_t* secret)
+{
+	if (hex.size() != k_secretSize * 2)
+	{
+		return false;
+	}
+
+	const auto digit= [](char character) -> int
+	{
+		if (character >= '0' && character <= '9')
+		{
+			return character - '0';
+		}
+
+		if (character >= 'a' && character <= 'f')
+		{
+			return character - 'a' + 10;
+		}
+
+		if (character >= 'A' && character <= 'F')
+		{
+			return character - 'A' + 10;
+		}
+
+		return -1;
+	};
+
+	for (size_t index= 0; index < k_secretSize; index++)
+	{
+		const int high= digit(hex[index * 2]);
+		const int low= digit(hex[index * 2 + 1]);
+
+		if (high < 0 || low < 0)
+		{
+			return false;
+		}
+
+		secret[index]= uint8_t(high * 16 + low);
+	}
+
+	return true;
 }
 } // namespace mikantap::relay

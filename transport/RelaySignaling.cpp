@@ -25,6 +25,11 @@ constexpr auto k_pingInterval= std::chrono::milliseconds(20000);
 // How long a close waits for the relay to take what was sent before it
 constexpr auto k_closeWait= std::chrono::milliseconds(500);
 
+// Where a lobby is created, joined by its code, and opened again by its code
+const std::string k_createPath= "/lobby/new";
+const std::string k_joinPath= "/lobby/";
+const std::string k_reopenPath= "/lobby/reopen/";
+
 // Set by the socket's own thread when the socket has closed, for a close
 // that waits on the worker thread.
 struct SocketClosedSignal
@@ -70,6 +75,39 @@ public:
 				}
 
 				m_path= path;
+				m_memberName= memberName;
+				openSocket();
+			});
+	}
+
+	void startHeld(std::string code, std::string secret, std::string memberName)
+	{
+		m_worker.post(
+			[this, code= std::move(code), secret= std::move(secret), memberName= std::move(memberName)]
+			{
+				if (m_isClosed || m_socket)
+				{
+					return;
+				}
+
+				// The secret is this member's own from here on, so the relay
+				// knows it for the one that held the lobby.
+				if (!relay::parseSecret(secret, m_secret))
+				{
+					m_isClosed= true;
+
+					if (m_callbacks.onClosed)
+					{
+						m_callbacks.onClosed("the lobby's secret is not 64 hexadecimal characters",
+											 SignalingCloseKind::other);
+					}
+
+					return;
+				}
+
+				m_isHoldWanted= true;
+				m_isReopening= !code.empty();
+				m_path= m_isReopening ? k_reopenPath + code : k_createPath;
 				m_memberName= memberName;
 				openSocket();
 			});
@@ -148,7 +186,9 @@ private:
 					{
 						if (generation == m_generation)
 						{
-							sendFrame(relay::buildHello(m_version, m_secret, k_memberCap, m_memberName));
+							const uint8_t flags= m_isHoldWanted ? relay::k_helloFlagHold : 0;
+
+							sendFrame(relay::buildHello(m_version, m_secret, k_memberCap, m_memberName, flags));
 						}
 					});
 			});
@@ -246,7 +286,7 @@ private:
 	{
 		m_isIceRequestPending= false;
 
-		if (m_version >= relay::k_protocolVersion)
+		if (m_version >= relay::k_turnProtocolVersion)
 		{
 			sendFrame(relay::buildTurnRequest());
 		}
@@ -337,14 +377,39 @@ private:
 				return;
 			}
 
-			if (code == relay::k_closedBadVersion && m_version == relay::k_protocolVersion && !m_isEntered)
+			if (code == relay::k_closedBadVersion && m_version > relay::k_oldestProtocolVersion && !m_isEntered)
 			{
 				// An older relay. The lobby was never entered, so the same
-				// request can be made again in the protocol it speaks.
-				m_version= relay::k_protocolVersionWithoutTurn;
+				// request can be made again in the version before. A relay
+				// that holds no lobbies has none to open again, so a held
+				// lobby is asked for as a new one, and comes back not held.
+				m_version--;
+
+				if (m_version < relay::k_holdProtocolVersion && m_isReopening)
+				{
+					m_isReopening= false;
+					m_path= k_createPath;
+				}
+
 				dropSocket();
 				openSocket();
 				return;
+			}
+
+			if (code == relay::k_closedNotHeld && m_isReopening && !m_isEntered)
+			{
+				// The hold ran out, or the code was never this secret's. A
+				// new held lobby stands in for it, under a new code.
+				m_isReopening= false;
+				m_path= k_createPath;
+				dropSocket();
+				openSocket();
+				return;
+			}
+
+			if (code == relay::k_closedOwnerAway)
+			{
+				m_closeKind= SignalingCloseKind::ownerAway;
 			}
 
 			m_closeReason= text.empty() ? "reason " + std::to_string(code) : text;
@@ -373,7 +438,7 @@ private:
 
 		if (m_callbacks.onClosed)
 		{
-			m_callbacks.onClosed(reason);
+			m_callbacks.onClosed(reason, m_closeKind);
 		}
 	}
 
@@ -414,7 +479,11 @@ private:
 	bool m_isEntered= false;
 	bool m_isClosed= false;
 	bool m_isIceRequestPending= false;
+	// The lobby is asked to be held, and is being opened again under its code
+	bool m_isHoldWanted= false;
+	bool m_isReopening= false;
 	std::string m_closeReason;
+	SignalingCloseKind m_closeKind= SignalingCloseKind::other;
 	std::string m_lastError;
 
 	// Declared last, so it stops before anything its tasks use is destroyed.
@@ -430,11 +499,16 @@ RelaySignaling::~RelaySignaling()= default;
 
 void RelaySignaling::setCallbacks(Callbacks callbacks) { m_impl->setCallbacks(std::move(callbacks)); }
 
-void RelaySignaling::createLobby(const std::string& memberName) { m_impl->start("/lobby/new", memberName); }
+void RelaySignaling::createLobby(const std::string& memberName) { m_impl->start(k_createPath, memberName); }
 
 void RelaySignaling::joinLobby(const std::string& code, const std::string& memberName)
 {
-	m_impl->start("/lobby/" + code, memberName);
+	m_impl->start(k_joinPath + code, memberName);
+}
+
+void RelaySignaling::openHeldLobby(const std::string& code, const std::string& secret, const std::string& memberName)
+{
+	m_impl->startHeld(code, secret, memberName);
 }
 
 void RelaySignaling::sendTo(uint64_t member, const std::string& payload) { m_impl->sendTo(member, payload); }

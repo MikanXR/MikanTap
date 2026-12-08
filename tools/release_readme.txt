@@ -16,12 +16,17 @@ To send a picture:
      Connect.
   3. The person at the editor accepts you.
 
+When the editor keeps its invitation open, the code stays the same from one
+session to the next, and MikanTap remembers it: the next time, press Connect.
+If the editor is not running yet, the Status panel reads "Waiting for the
+editor" and MikanTap keeps trying until it is.
+
 The Status panel shows the link, the encoder and the capture. The Picture panel
 shows what is sent. Drag a panel's tab out of the window to give it a window of
 its own. View, Reset layout puts every panel back.
 
-MikanTap keeps the relay, your name, the last sender and the window layout in
-%APPDATA%\MikanTap.
+MikanTap keeps the relay, your name, the last sender, the last lobby code and
+the window layout in %APPDATA%\MikanTap.
 
 spoutpattern.exe publishes a Spout sender named MikanTapPattern that carries a
 test picture, for trying the link before your own sender is ready. Run it, then

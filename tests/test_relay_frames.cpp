@@ -1,6 +1,7 @@
 #include "Check.h"
 #include "RelayFrames.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -107,7 +108,7 @@ void testHello()
 		secret[index]= uint8_t(index + 1);
 	}
 
-	const relay::Frame hello= relay::buildHello(relay::k_protocolVersion, secret, 2, "tap");
+	const relay::Frame hello= relay::buildHello(relay::k_turnProtocolVersion, secret, 2, "tap");
 
 	CHECK(hello.size() == 1 + 2 + 32 + 1 + 1 + 3);
 
@@ -121,11 +122,44 @@ void testHello()
 		CHECK(std::string(hello.begin() + 37, hello.end()) == "tap");
 	}
 
-	CHECK(relay::buildHello(relay::k_protocolVersionWithoutTurn, secret, 2, "tap")[1] == 1);
+	CHECK(relay::buildHello(relay::k_oldestProtocolVersion, secret, 2, "tap")[1] == 1);
 	// A name longer than the relay takes is cut to what it takes.
 	CHECK(relay::buildHello(2, secret, 2, std::string(200, 'n')).size() == 1 + 2 + 32 + 1 + 1 + 63);
 
+	// The version with held lobbies ends its hello with the flags, and the
+	// versions before it take none, asked for or not.
+	const relay::Frame held= relay::buildHello(relay::k_holdProtocolVersion, secret, 2, "tap", relay::k_helloFlagHold);
+	const relay::Frame plain= relay::buildHello(relay::k_holdProtocolVersion, secret, 2, "tap");
+
+	static_assert(relay::k_protocolVersion >= relay::k_holdProtocolVersion, "this client asks for held lobbies");
+	CHECK(held.size() == hello.size() + 1 && plain.size() == hello.size() + 1);
+	CHECK(held[1] == 3 && held.back() == relay::k_helloFlagHold);
+	CHECK(plain.back() == 0);
+	CHECK(std::equal(hello.begin() + 3, hello.end(), held.begin() + 3));
+	CHECK(relay::buildHello(relay::k_turnProtocolVersion, secret, 2, "tap", relay::k_helloFlagHold) == hello);
+
 	CHECK(relay::buildTurnRequest() == relay::Frame{relay::k_frameTurnRequest});
+}
+
+void testSecret()
+{
+	uint8_t secret[relay::k_secretSize]= {};
+	std::string hex;
+
+	for (size_t index= 0; index < relay::k_secretSize; index++)
+	{
+		hex+= index % 2 == 0 ? "0a" : "F1";
+	}
+
+	CHECK(relay::parseSecret(hex, secret));
+	CHECK(secret[0] == 0x0A && secret[1] == 0xF1 && secret[31] == 0xF1);
+
+	CHECK(!relay::parseSecret("", secret));
+	CHECK(!relay::parseSecret(hex.substr(2), secret));
+	CHECK(!relay::parseSecret(hex + "00", secret));
+
+	hex[10]= 'g';
+	CHECK(!relay::parseSecret(hex, secret));
 }
 
 void testWelcome()
@@ -161,9 +195,27 @@ void testWelcome()
 	CHECK(welcome.entry.code == "00000011");
 	CHECK(welcome.dataCenter == "SEA");
 	CHECK(welcome.entry.otherMembers == std::vector<uint64_t>{0x2222});
+	CHECK(!welcome.entry.isHeld);
 
 	relay::Frame cut(frame.begin(), frame.begin() + 30);
 	CHECK(!relay::parseWelcome(cut, welcome));
+
+	// The version with held lobbies ends its welcome with the flags.
+	relay::Frame later= frame;
+
+	later[1]= uint8_t(relay::k_holdProtocolVersion);
+	CHECK(!relay::parseWelcome(later, welcome));
+
+	later.push_back(relay::k_welcomeFlagHeld);
+	CHECK(relay::parseWelcome(later, welcome));
+	CHECK(welcome.version == relay::k_holdProtocolVersion);
+	CHECK(welcome.entry.isHeld);
+	CHECK(welcome.entry.code == "00000011");
+
+	// A flag this client does not know changes nothing it reads.
+	later.back()= 0x02;
+	CHECK(relay::parseWelcome(later, welcome));
+	CHECK(!welcome.entry.isHeld);
 }
 
 void testOtherFrames()
@@ -208,6 +260,7 @@ int main()
 {
 	testTurnServers();
 	testHello();
+	testSecret();
 	testWelcome();
 	testOtherFrames();
 	return finishTests("test_relay_frames");
