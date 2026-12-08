@@ -5,11 +5,15 @@
 #include <string>
 #include <vector>
 
-// Reads one Spout2 sender into memory as 8-bit RGBA, first row at the top.
+struct ID3D11Device;
+struct ID3D11Texture2D;
+
+// Reads one Spout2 sender, into memory as 8-bit RGBA with the first row at the
+// top, or into a texture on a device it is given.
 //
 // A Spout sender is a Direct3D 11 texture another program shares by name. This
-// copies the newest frame of the chosen one out of the GPU through Spout's
-// spoutDX class, from the Spout SDK under deps/.
+// takes the newest frame of the chosen one through Spout's spoutDX class, from
+// the Spout SDK under deps/.
 
 namespace mikantap::app
 {
@@ -51,7 +55,13 @@ public:
 
 	// Spout opens a Direct3D 11 device of its own, on the first capture(), and
 	// moves it to the graphics adapter the sender is on.
-	explicit SpoutCapture(std::string senderName);
+	// A sender wider than maxWidth is not captured, and reads as too wide. 0 is
+	// the widest picture that can be sent.
+	explicit SpoutCapture(std::string senderName, int maxWidth= 0);
+	// The same on a device of the caller's, for captureTexture(). The device
+	// must outlive the capture. Spout cannot move it, so a sender on another
+	// graphics adapter is out of reach.
+	SpoutCapture(std::string senderName, int maxWidth, ID3D11Device* device);
 	~SpoutCapture();
 
 	SpoutCapture(const SpoutCapture&)= delete;
@@ -63,11 +73,26 @@ public:
 	// device's immediate context.
 	bool capture(std::vector<uint8_t>& outPixels, int& outWidth, int& outHeight);
 
+	// The same with no copy to memory, for a capture made on a device. True
+	// when outTexture is a new frame of outWidth by outHeight: a texture on that
+	// device, in the sender's format, that is this capture's own and holds the
+	// frame until the next call. Call it from the thread that uses the
+	// device's immediate context.
+	bool captureTexture(ID3D11Texture2D*& outTexture, int& outWidth, int& outHeight);
+
+	// The sender is running and this capture's device cannot open its texture,
+	// which is so for a sender on another graphics adapter. Only a capture
+	// with a device of Spout's own can read it.
+	bool isOutOfReach() const { return m_isOutOfReach; }
+
 	CaptureStatus getStatus() const { return m_status; }
 
 private:
 	class Impl;
 	std::unique_ptr<Impl> m_impl;
 	CaptureStatus m_status;
+	int m_maxWidth;
+	ID3D11Device* m_device= nullptr;
+	bool m_isOutOfReach= false;
 };
 } // namespace mikantap::app

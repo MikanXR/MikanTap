@@ -53,8 +53,17 @@ void printStatusLine(const TapSessionSnapshot& snapshot)
 					? (snapshot.encoderDescription.empty() ? "not open" : snapshot.encoderDescription.c_str())
 					: snapshot.encoderError.c_str());
 	std::printf(" | picture %dx%d", snapshot.pictureWidth, snapshot.pictureHeight);
-	std::printf(" | capture %s %dx%d\n", describeCaptureState(snapshot.capture.state), snapshot.capture.width,
+	std::printf(" | atlas on the %s%s%s", snapshot.isAtlasOnGpu ? "graphics card" : "processor",
+				snapshot.gpuNote.empty() ? "" : ": ", snapshot.gpuNote.c_str());
+	std::printf(" | capture %s %dx%d", describeCaptureState(snapshot.capture.state), snapshot.capture.width,
 				snapshot.capture.height);
+
+	if (snapshot.mode == TapMode::mikanClient)
+	{
+		std::printf(" | client %s", describeClient(snapshot.client).c_str());
+	}
+
+	std::printf("\n");
 	std::fflush(stdout);
 }
 } // namespace
@@ -69,9 +78,23 @@ int runHeadless(const HeadlessOptions& options)
 	settings.displayName= options.displayName;
 	settings.senderName= options.senderName;
 	settings.forceRelay= options.forceRelay;
+	settings.useGpu= !options.useProcessorAtlas;
 
-	std::printf("joining lobby %s on %s as \"%s\", sending Spout sender \"%s\"\n", options.lobbyCode.c_str(),
-				options.relayUrl.c_str(), options.displayName.c_str(), options.senderName.c_str());
+	if (options.isClientMode)
+	{
+		settings.mode= TapMode::mikanClient;
+		settings.clientPort= options.clientPort > 0 ? options.clientPort : k_editorClientPort;
+
+		std::printf("joining lobby %s on %s as \"%s\", standing in for the editor on port %d\n",
+					options.lobbyCode.c_str(), options.relayUrl.c_str(), options.displayName.c_str(),
+					settings.clientPort);
+	}
+	else
+	{
+		std::printf("joining lobby %s on %s as \"%s\", sending Spout sender \"%s\"\n", options.lobbyCode.c_str(),
+					options.relayUrl.c_str(), options.displayName.c_str(), options.senderName.c_str());
+	}
+
 	std::fflush(stdout);
 
 	TapSession session(settings);
@@ -98,7 +121,6 @@ int runHeadless(const HeadlessOptions& options)
 			result= 1;
 			break;
 		}
-
 	}
 
 	session.stop();

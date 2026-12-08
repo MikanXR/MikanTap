@@ -69,8 +69,15 @@ configure_file(MikanTap.rc.in ${MIKANTAP_RESOURCES_RC} @ONLY)
 set_source_files_properties(${MIKANTAP_RESOURCES_RC} PROPERTIES
 	OBJECT_DEPENDS "${MIKANTAP_BRANDING_ICON};${MIKANTAP_UI_FONT}")
 
+# cpp-httplib is one header, for the files a Mikan client fetches from the editor
+add_library(mikantap_httplib INTERFACE)
+target_include_directories(mikantap_httplib SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/thirdparty/cpp-httplib)
+
 add_executable(MikanTap
 	AppSettings.cpp
+	CaptureSource.cpp
+	ClientProxy.cpp
+	GeometryServer.cpp
 	Headless.cpp
 	SpoutCapture.cpp
 	TapSession.cpp
@@ -84,6 +91,7 @@ mikantap_set_warnings(MikanTap)
 target_compile_definitions(MikanTap PRIVATE MIKANTAP_VERSION="${PROJECT_VERSION}")
 target_link_libraries(MikanTap PRIVATE
 	mikantap_codec
+	mikantap_httplib
 	mikantap_imgui
 	mikantap_nlohmann_json
 	mikantap_spoutdx

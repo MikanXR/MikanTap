@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 # The version a release is tagged with: v<VERSION>. tools/package.py reads it from this line.
-project(MikanTap VERSION 0.2.0 LANGUAGES CXX)
+project(MikanTap VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +41,7 @@ if(MIKANTAP_BUILD_TOOLS)
 
 	if(WIN32)
 		add_subdirectory(tools/spoutpattern)
+		add_subdirectory(tools/clientbench)
 	endif()
 endif()
 

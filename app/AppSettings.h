@@ -17,6 +17,9 @@ struct AppSettings
 	// The code last connected with. An editor that keeps its invitation open
 	// gives the same code each time, so it is offered again.
 	std::string lastLobbyCode;
+	// Send a Mikan client that connects to this machine, where the default
+	// sends a Spout sender
+	bool isClientMode= false;
 };
 
 // The name this end goes by when the person gave none: the computer's name

@@ -14,6 +14,11 @@ namespace
 // frames after it finds a sender are not yet the sender's.
 constexpr int k_settleFrames= 3;
 
+// A sender that is on the list and cannot be opened is looked for again after
+// this many tries, and is out of reach after this many looks.
+constexpr int k_triesBetweenLooks= 30;
+constexpr int k_looksUntilOutOfReach= 4;
+
 enum class ByteOrder
 {
 	rgba,
@@ -100,6 +105,9 @@ public:
 	std::vector<uint8_t> buffer;
 	ByteOrder byteOrder= ByteOrder::unsupported;
 	int newFrames= 0;
+	// Tries that found no sender, and looks that found it on the list all the same
+	int missedTries= 0;
+	int listedLooks= 0;
 };
 
 std::vector<std::string> SpoutCapture::listSenders()
@@ -122,10 +130,17 @@ std::vector<std::string> SpoutCapture::listSenders()
 	return names;
 }
 
-SpoutCapture::SpoutCapture(std::string senderName)
+SpoutCapture::SpoutCapture(std::string senderName, int maxWidth)
 	: m_impl(std::make_unique<Impl>())
+	, m_maxWidth(maxWidth > 0 ? maxWidth : k_maxPictureWidth)
 {
 	m_status.senderName= std::move(senderName);
+}
+
+SpoutCapture::SpoutCapture(std::string senderName, int maxWidth, ID3D11Device* device)
+	: SpoutCapture(std::move(senderName), maxWidth)
+{
+	m_device= device;
 }
 
 SpoutCapture::~SpoutCapture()
@@ -182,7 +197,7 @@ bool SpoutCapture::capture(std::vector<uint8_t>& outPixels, int& outWidth, int& 
 		{
 			m_status.state= CaptureState::unsupportedFormat;
 		}
-		else if (m_status.width > k_maxPictureWidth)
+		else if (m_status.width > m_maxWidth)
 		{
 			m_status.state= CaptureState::tooWide;
 		}
@@ -227,6 +242,113 @@ bool SpoutCapture::capture(std::vector<uint8_t>& outPixels, int& outWidth, int& 
 	convertToRgba(outPixels, impl.byteOrder);
 	outWidth= m_status.width;
 	outHeight= m_status.height;
+	return true;
+}
+
+bool SpoutCapture::captureTexture(ID3D11Texture2D*& outTexture, int& outWidth, int& outHeight)
+{
+	Impl& impl= *m_impl;
+
+	if (impl.hasFailed || m_device == nullptr)
+	{
+		return false;
+	}
+
+	if (!impl.isOpen)
+	{
+		if (!impl.spout.OpenDirectX11(m_device))
+		{
+			impl.hasFailed= true;
+			m_status.state= CaptureState::failed;
+			return false;
+		}
+
+		impl.spout.SetReceiverName(m_status.senderName.c_str());
+		impl.isOpen= true;
+	}
+
+	// Spout copies the sender's texture into one of its own on the device.
+	const bool isConnected= impl.spout.ReceiveTexture();
+
+	// Spout has already made its texture anew for a sender that changed.
+	impl.spout.IsUpdated();
+
+	if (!isConnected)
+	{
+		m_status.state= CaptureState::noSender;
+		m_status.width= 0;
+		m_status.height= 0;
+		m_status.textureFormat= 0;
+		impl.newFrames= 0;
+		impl.missedTries++;
+
+		// A sender that is running and cannot be opened is on another adapter.
+		if (impl.missedTries % k_triesBetweenLooks == 0)
+		{
+			bool isListed= false;
+
+			for (const std::string& name : listSenders())
+			{
+				isListed= isListed || name == m_status.senderName;
+			}
+
+			impl.listedLooks= isListed ? impl.listedLooks + 1 : 0;
+			m_isOutOfReach= impl.listedLooks >= k_looksUntilOutOfReach;
+		}
+
+		return false;
+	}
+
+	impl.missedTries= 0;
+	impl.listedLooks= 0;
+
+	const int width= int(impl.spout.GetSenderWidth());
+	const int height= int(impl.spout.GetSenderHeight());
+	const int textureFormat= int(impl.spout.GetSenderFormat());
+
+	if (width != m_status.width || height != m_status.height || textureFormat != m_status.textureFormat)
+	{
+		// The sender is new, or has changed size or format.
+		m_status.width= width;
+		m_status.height= height;
+		m_status.textureFormat= textureFormat;
+		impl.newFrames= 0;
+
+		if (getByteOrder(impl.spout.GetSenderFormat()) == ByteOrder::unsupported)
+		{
+			m_status.state= CaptureState::unsupportedFormat;
+		}
+		else if (width > m_maxWidth)
+		{
+			m_status.state= CaptureState::tooWide;
+		}
+		else
+		{
+			m_status.state= CaptureState::starting;
+		}
+
+		return false;
+	}
+
+	if (!impl.spout.IsFrameNew() || m_status.state == CaptureState::tooWide
+		|| m_status.state == CaptureState::unsupportedFormat)
+	{
+		return false;
+	}
+
+	ID3D11Texture2D* texture= impl.spout.GetSenderTexture();
+
+	if (texture == nullptr)
+	{
+		return false;
+	}
+
+	m_status.state= CaptureState::capturing;
+	m_status.picturesCaptured++;
+
+	outTexture= texture;
+	outWidth= width;
+	outHeight= height;
 	return true;
 }
 } // namespace mikantap::app

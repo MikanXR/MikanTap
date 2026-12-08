@@ -22,12 +22,24 @@ endfunction()
 mikantap_add_test(test_frame_tag)
 mikantap_add_test(test_reorder_buffer)
 mikantap_add_test(test_rate_controller)
+mikantap_add_test(test_encoder_budget)
 mikantap_add_test(test_relay_frames)
 mikantap_add_test(test_loopback)
+mikantap_add_test(test_tap_control)
 mikantap_add_test(test_rgba_test_picture mikantap_testpicture)
 
 if(WIN32)
 	mikantap_add_test(test_atlas mikantap_codec)
+	# Runs the atlas pass on a graphics card, or on Windows' software rasterizer where there is none
+	mikantap_add_test(test_gpu_atlas mikantap_codec)
 	# Runs Microsoft's software H.264 encoder and decoder, which Windows carries.
 	mikantap_add_test(test_tap_video mikantap_codec mikantap_testpicture)
+endif()
+
+if(WIN32)
+	# The stand-in for the editor is the app's, built here with the app's JSON library
+	mikantap_add_test(test_client_proxy)
+	target_sources(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app/ClientProxy.cpp)
+	target_include_directories(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app)
+	target_include_directories(test_client_proxy SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/thirdparty/nlohmann_json)
 endif()

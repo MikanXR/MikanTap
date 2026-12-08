@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 using namespace mikantap;
@@ -333,6 +336,324 @@ void measure()
 	std::printf("1920x1080 over %d rounds: pack %.2f ms mean, %.2f ms best; unpack %.2f ms mean, %.2f ms best\n",
 				rounds, totalPackMs / rounds, bestPackMs, totalUnpackMs / rounds, bestUnpackMs);
 }
+// -- The client atlas ----
+
+constexpr float k_nearDepth= 0.2f;
+constexpr float k_drawnDepth= 0.3125f;
+constexpr float k_roomDepth= 0.75f;
+
+// A 64 by 48 frame. Color is drawn in a rectangle in the middle. Depth is the
+// drawn part's, the room's around it, and no surface at all in the last eight
+// columns. One drawn pixel is nearer than the rest of its block.
+struct ClientFrame
+{
+	static constexpr int k_width= 64;
+	static constexpr int k_height= 48;
+	static constexpr int k_left= 24;
+	static constexpr int k_right= 40;
+	static constexpr int k_top= 16;
+	static constexpr int k_bottom= 32;
+	static constexpr int k_nearX= 30;
+	static constexpr int k_nearY= 20;
+
+	std::vector<uint8_t> color= std::vector<uint8_t>(size_t(k_width) * k_height * 4);
+	std::vector<uint8_t> depth= std::vector<uint8_t>(size_t(k_width) * k_height * 4);
+	std::vector<uint8_t> shadow= std::vector<uint8_t>(size_t(k_width) * k_height * 4);
+
+	ClientFrame()
+	{
+		for (int y= 0; y < k_height; y++)
+		{
+			for (int x= 0; x < k_width; x++)
+			{
+				const bool isDrawn= x >= k_left && x < k_right && y >= k_top && y < k_bottom;
+				const size_t at= (size_t(y) * k_width + size_t(x)) * 4;
+				float value= x >= k_width - 8 ? 1.f : (isDrawn ? k_drawnDepth : k_roomDepth);
+
+				if (x == k_nearX && y == k_nearY)
+				{
+					value= k_nearDepth;
+				}
+
+				color[at + 0]= 90;
+				color[at + 1]= 160;
+				color[at + 2]= 210;
+				color[at + 3]= isDrawn ? 255 : 0;
+				packClientDepth(value, depth.data() + at);
+				// The shadow's red channel rises down the frame
+				shadow[at + 0]= uint8_t(y * 5);
+				shadow[at + 1]= 0;
+				shadow[at + 2]= 0;
+				shadow[at + 3]= 255;
+			}
+		}
+	}
+
+	ClientPictureView view() const
+	{
+		ClientPictureView picture;
+
+		picture.color= viewOf(color, k_width, k_height, k_width * 4);
+		picture.depth= viewOf(depth, k_width, k_height, k_width * 4);
+		picture.shadow= viewOf(shadow, k_width, k_height, k_width * 4);
+		return picture;
+	}
+};
+
+bool unpackPackedClient(const std::vector<uint8_t>& nv12, int atlasWidth, int atlasHeight, ClientPicture& picture)
+{
+	return unpackClientAtlas(nv12.data(), atlasWidth, nv12.data() + size_t(atlasWidth) * size_t(atlasHeight),
+							 atlasWidth, atlasWidth, atlasHeight, picture);
+}
+
+float depthAt(const ClientPicture& picture, int x, int y)
+{
+	return unpackClientDepth(picture.depth.pixels.data() + (size_t(y) * size_t(picture.depth.width) + size_t(x)) * 4);
+}
+
+void testClientDepthPacking()
+{
+	std::printf("the client API's depth packing\n");
+
+	for (float depth : {0.f, 0.0001f, 0.1234567f, 0.5f, 0.75f, 0.998f})
+	{
+		uint8_t rgba[4];
+
+		packClientDepth(depth, rgba);
+		CHECK(std::abs(unpackClientDepth(rgba) - depth) < 1e-6f);
+	}
+
+	// Past the far plane packs as the far plane, not as a wrapped small depth.
+	uint8_t far[4];
+
+	packClientDepth(1.f, far);
+	CHECK(unpackClientDepth(far) > 0.9999f);
+}
+
+void testClientAtlas()
+{
+	std::printf("the client atlas\n");
+
+	const ClientFrame frame;
+	std::vector<uint8_t> nv12;
+	int atlasWidth= 0;
+	int atlasHeight= 0;
+
+	CHECK(packClientAtlas(frame.view(), nv12, atlasWidth, atlasHeight));
+	CHECK(atlasWidth == ClientFrame::k_width * 2);
+	CHECK(atlasHeight == ClientFrame::k_height + ClientFrame::k_height / 2);
+	CHECK(nv12.size() == size_t(atlasWidth) * size_t(atlasHeight) * 3 / 2);
+
+	// The strip carries numbers, so its chroma is gray.
+	const uint8_t* chroma= nv12.data() + size_t(atlasWidth) * size_t(atlasHeight);
+	CHECK(chroma[size_t(ClientFrame::k_height / 2) * size_t(atlasWidth) + 5] == 128);
+
+	ClientPicture picture;
+
+	CHECK(unpackPackedClient(nv12, atlasWidth, atlasHeight, picture));
+	CHECK(picture.color.width == ClientFrame::k_width && picture.color.height == ClientFrame::k_height);
+	CHECK(picture.depth.width == ClientFrame::k_width / 2 && picture.depth.height == ClientFrame::k_height / 2);
+	CHECK(picture.shadow.width == ClientFrame::k_width / 2 && picture.shadow.height == ClientFrame::k_height / 2);
+
+	// Alpha is the picture layout's, kept.
+	CHECK(picture.color.pixels[(size_t(20) * ClientFrame::k_width + 30) * 4 + 3] == 255);
+	CHECK(picture.color.pixels[(size_t(2) * ClientFrame::k_width + 2) * 4 + 3] == 0);
+
+	// One part in 3504 is what the two tiles resolve between them.
+	const float step= 1.f / 3504.f;
+
+	// Inside what was drawn
+	CHECK(std::abs(depthAt(picture, 18, 12) - k_drawnDepth) <= step);
+	// The block with one nearer pixel takes that pixel's depth
+	CHECK(std::abs(depthAt(picture, ClientFrame::k_nearX / 2, ClientFrame::k_nearY / 2) - k_nearDepth) <= step);
+	// Just outside what was drawn the depth is the drawn part's, not the room's
+	CHECK(std::abs(depthAt(picture, ClientFrame::k_left / 2 - 2, 12) - k_drawnDepth) <= step);
+	CHECK(std::abs(depthAt(picture, 18, ClientFrame::k_top / 2 - 3) - k_drawnDepth) <= step);
+	// Where nothing was drawn and nothing drawn is near, a pixel with no
+	// surface stays at the far plane. The fill reaches twelve samples.
+	CHECK(depthAt(picture, ClientFrame::k_width / 2 - 1, 0) > 0.99f);
+
+	// Shadow is the red channel as a brightness, gray, with full alpha.
+	for (int y : {0, 7, 23})
+	{
+		const uint8_t* pixel= picture.shadow.pixels.data() + (size_t(y) * size_t(picture.shadow.width) + 3) * 4;
+
+		CHECK(std::abs(int(pixel[0]) - y * 2 * 5) <= 1);
+		CHECK(pixel[0] == pixel[1] && pixel[1] == pixel[2] && pixel[3] == 255);
+	}
+}
+
+// Far from anything drawn, a sample keeps the nearest depth of its own block
+void testClientAtlasUnfilled()
+{
+	std::printf("the client atlas far from what was drawn\n");
+
+	constexpr int width= 128;
+	constexpr int height= 64;
+	std::vector<uint8_t> color(size_t(width) * height * 4, uint8_t(0));
+	std::vector<uint8_t> depth(color.size());
+
+	for (int y= 0; y < height; y++)
+	{
+		for (int x= 0; x < width; x++)
+		{
+			const size_t at= (size_t(y) * width + size_t(x)) * 4;
+
+			// One drawn pixel in the top left corner
+			color[at + 3]= x < 2 && y < 2 ? 255 : 0;
+			packClientDepth(x < 2 && y < 2 ? k_drawnDepth : k_roomDepth, depth.data() + at);
+		}
+	}
+
+	ClientPictureView view;
+	view.color= viewOf(color, width, height, width * 4);
+	view.depth= viewOf(depth, width, height, width * 4);
+
+	std::vector<uint8_t> nv12;
+	ClientPicture picture;
+	int atlasWidth= 0;
+	int atlasHeight= 0;
+
+	CHECK(packClientAtlas(view, nv12, atlasWidth, atlasHeight));
+	CHECK(unpackPackedClient(nv12, atlasWidth, atlasHeight, picture));
+
+	const float step= 1.f / 3504.f;
+
+	CHECK(std::abs(depthAt(picture, 0, 0) - k_drawnDepth) <= step);
+	CHECK(std::abs(depthAt(picture, 12, 0) - k_drawnDepth) <= step);
+	CHECK(std::abs(depthAt(picture, 13, 0) - k_roomDepth) <= step);
+	CHECK(std::abs(depthAt(picture, 40, 20) - k_roomDepth) <= step);
+
+	// With no shadow given, the shadow tile is white.
+	CHECK(picture.shadow.pixels[0] == 255);
+}
+
+void testClientAtlasSizes()
+{
+	std::printf("client atlas sizes and refusals\n");
+
+	const ClientFrame frame;
+	std::vector<uint8_t> nv12;
+	ClientPicture picture;
+	int atlasWidth= 0;
+	int atlasHeight= 0;
+
+	// A side that is not a multiple of four loses what is over.
+	ClientPictureView trimmed= frame.view();
+
+	trimmed.color.width= 62;
+	trimmed.color.height= 46;
+	CHECK(packClientAtlas(trimmed, nv12, atlasWidth, atlasHeight));
+	CHECK(atlasWidth == 120 && atlasHeight == 66);
+	CHECK(unpackPackedClient(nv12, atlasWidth, atlasHeight, picture));
+	CHECK(picture.color.width == 60 && picture.color.height == 44);
+
+	// Depth and shadow may be another size than color, or absent.
+	ClientPictureView small= frame.view();
+
+	small.depth.width= 32;
+	small.depth.height= 24;
+	small.depth.strideBytes= ClientFrame::k_width * 4 * 2;
+	small.shadow= RgbaPictureView();
+	CHECK(packClientAtlas(small, nv12, atlasWidth, atlasHeight));
+	CHECK(unpackPackedClient(nv12, atlasWidth, atlasHeight, picture));
+	CHECK(picture.shadow.pixels[0] == 255);
+
+	ClientPictureView colorOnly;
+
+	colorOnly.color= frame.view().color;
+	CHECK(packClientAtlas(colorOnly, nv12, atlasWidth, atlasHeight));
+	CHECK(unpackPackedClient(nv12, atlasWidth, atlasHeight, picture));
+	CHECK(depthAt(picture, 16, 12) > 0.99f);
+
+	ClientPictureView empty;
+	CHECK(!packClientAtlas(empty, nv12, atlasWidth, atlasHeight));
+
+	ClientPictureView wide= frame.view();
+	wide.color.width= k_maxPictureWidth + 4;
+	CHECK(!packClientAtlas(wide, nv12, atlasWidth, atlasHeight));
+
+	// Not four tile widths across, and not a height and half again down
+	std::vector<uint8_t> planes(size_t(256) * 256 * 2, uint8_t(16));
+
+	CHECK(!unpackClientAtlas(planes.data(), 132, planes.data(), 132, 132, 72, picture));
+	CHECK(!unpackClientAtlas(planes.data(), 128, planes.data(), 128, 128, 70, picture));
+	CHECK(!unpackClientAtlas(nullptr, 128, planes.data(), 128, 128, 72, picture));
+
+	CHECK(std::string(getStreamFormat(StreamLayout::picture)) == "atlas-1");
+	CHECK(std::string(getStreamFormat(StreamLayout::client)) == "atlas-2");
+}
+
+void measureClientAtlas()
+{
+	const int width= 1920;
+	const int height= 1080;
+	const int rounds= 10;
+	std::vector<uint8_t> color= makePicture(width, height, width * 4);
+	std::vector<uint8_t> depth(color.size());
+
+	for (int y= 0; y < height; y++)
+	{
+		for (int x= 0; x < width; x++)
+		{
+			const size_t at= (size_t(y) * width + size_t(x)) * 4;
+			// Drawn in a disc, as a performer is drawn in part of a picture
+			const bool isDrawn= (x - 960) * (x - 960) + (y - 540) * (y - 540) < 300 * 300;
+
+			color[at + 3]= isDrawn ? 255 : 0;
+			packClientDepth(isDrawn ? 0.2f + float(x) * 0.00002f : 0.6f, depth.data() + at);
+		}
+	}
+
+	ClientPictureView view;
+	view.color= viewOf(color, width, height, width * 4);
+	view.depth= viewOf(depth, width, height, width * 4);
+	view.shadow= view.color;
+
+	std::vector<uint8_t> nv12;
+	ClientPicture picture;
+	int atlasWidth= 0;
+	int atlasHeight= 0;
+	double packMs= 0.0;
+	double unpackMs= 0.0;
+
+	for (int round= 0; round < rounds; round++)
+	{
+		const auto start= std::chrono::steady_clock::now();
+		packClientAtlas(view, nv12, atlasWidth, atlasHeight);
+		const auto packed= std::chrono::steady_clock::now();
+		unpackPackedClient(nv12, atlasWidth, atlasHeight, picture);
+		const auto unpacked= std::chrono::steady_clock::now();
+
+		packMs+= std::chrono::duration<double, std::milli>(packed - start).count();
+		unpackMs+= std::chrono::duration<double, std::milli>(unpacked - packed).count();
+	}
+
+	std::printf("client atlas, 1920x1080 over %d rounds: pack %.2f ms mean, unpack %.2f ms mean\n", rounds,
+				packMs / rounds, unpackMs / rounds);
+
+	// What each buffer adds to the pack
+	ClientPictureView colorOnly;
+	ClientPictureView colorAndDepth;
+
+	colorOnly.color= view.color;
+	colorAndDepth.color= view.color;
+	colorAndDepth.depth= view.depth;
+
+	for (const ClientPictureView* part : {&colorOnly, &colorAndDepth})
+	{
+		const auto start= std::chrono::steady_clock::now();
+
+		for (int round= 0; round < rounds; round++)
+		{
+			packClientAtlas(*part, nv12, atlasWidth, atlasHeight);
+		}
+
+		std::printf("  %s: %.2f ms\n", part == &colorOnly ? "color alone" : "color and depth",
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+						/ rounds);
+	}
+}
 } // namespace
 
 int main()
@@ -341,6 +662,11 @@ int main()
 	testLayout();
 	testOddSizes();
 	testRefusals();
+	testClientDepthPacking();
+	testClientAtlas();
+	testClientAtlasUnfilled();
+	testClientAtlasSizes();
 	measure();
+	measureClientAtlas();
 	return finishTests("test_atlas");
 }

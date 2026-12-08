@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
@@ -424,11 +425,182 @@ void testNoEncoder()
 
 	// Destroyed while still connected, without closing first.
 }
+// A receiver with a lobby open and a sender joined to it, each on its own
+// layout. The sender uses the software encoder.
+void openPair(InMemorySignalingHub& hub, Receiver& receiver, Sender& sender, StreamLayout receiverLayout,
+			  StreamLayout senderLayout)
+{
+	LinkSettings linkSettings;
+	linkSettings.useLobbyIceServers= false;
+	linkSettings.startKbps= 4000;
+
+	TapReceiver::Callbacks receiverCallbacks;
+
+	receiverCallbacks.onLobbyReady= [&receiver](const std::string& code)
+	{
+		std::lock_guard<std::mutex> lock(receiver.mutex);
+		receiver.lobbyCode= code;
+	};
+	receiverCallbacks.onTapWaiting= [&receiver](const std::string&) { receiver.tap->accept(); };
+
+	receiver.tap=
+		TapReceiver::create(hub.createMember(), linkSettings, std::move(receiverCallbacks), nullptr, receiverLayout);
+
+	std::string lobbyCode;
+
+	CHECK(waitFor(
+		[&]
+		{
+			std::lock_guard<std::mutex> lock(receiver.mutex);
+			lobbyCode= receiver.lobbyCode;
+			return !lobbyCode.empty();
+		},
+		5000));
+
+	TapSenderSettings senderSettings;
+	senderSettings.link= linkSettings;
+	senderSettings.encoderName= "mf-soft";
+	senderSettings.fps= k_fps;
+	senderSettings.layout= senderLayout;
+
+	sender.tap= TapSender::create(hub.createMember(), lobbyCode, senderSettings, TapSender::Callbacks());
+}
+
+// A client's color, depth and shadow cross together: the depth of what was
+// drawn comes back within the fine tile's reach, at half the picture's size.
+void testClientPictures()
+{
+	std::printf("a client's color, depth and shadow\n");
+
+	constexpr int k_width= 640;
+	constexpr int k_height= 360;
+	constexpr float k_drawnDepth= 0.3125f;
+	constexpr float k_roomDepth= 0.75f;
+	constexpr uint8_t k_shade= 96;
+	// The drawn part is a rectangle in the middle of the picture
+	constexpr int k_left= 200;
+	constexpr int k_right= 440;
+	constexpr int k_top= 100;
+	constexpr int k_bottom= 260;
+
+	InMemorySignalingHub hub;
+	Receiver receiver;
+	Sender sender;
+
+	openPair(hub, receiver, sender, StreamLayout::client, StreamLayout::client);
+
+	CHECK(waitFor([&] { return sender.tap->getStats().link.state == LinkState::connected; }, k_connectTimeoutMs));
+	CHECK(waitFor([&] { return receiver.tap->getStats().link.state == LinkState::connected; }, k_connectTimeoutMs));
+
+	std::vector<uint8_t> color(size_t(k_width) * size_t(k_height) * 4);
+	std::vector<uint8_t> depth(color.size());
+	std::vector<uint8_t> shadow(color.size());
+
+	for (int y= 0; y < k_height; y++)
+	{
+		for (int x= 0; x < k_width; x++)
+		{
+			const bool isDrawn= x >= k_left && x < k_right && y >= k_top && y < k_bottom;
+			const size_t at= (size_t(y) * size_t(k_width) + size_t(x)) * 4;
+
+			color[at + 0]= 200;
+			color[at + 1]= 120;
+			color[at + 2]= 40;
+			color[at + 3]= isDrawn ? 255 : 0;
+			packClientDepth(isDrawn ? k_drawnDepth : k_roomDepth, depth.data() + at);
+			shadow[at + 0]= k_shade;
+			shadow[at + 1]= k_shade;
+			shadow[at + 2]= k_shade;
+			shadow[at + 3]= 255;
+		}
+	}
+
+	ClientPictureView view;
+	view.color= RgbaPictureView{color.data(), k_width, k_height, k_width * 4};
+	view.depth= RgbaPictureView{depth.data(), k_width, k_height, k_width * 4};
+	view.shadow= RgbaPictureView{shadow.data(), k_width, k_height, k_width * 4};
+
+	// The picture layout's call does nothing on a client sender.
+	sender.tap->submitPicture(view.color);
+	CHECK(sender.tap->getStats().link.framesSent == 0);
+
+	ClientPicture received;
+	bool hasPicture= false;
+	const auto start= std::chrono::steady_clock::now();
+
+	for (int frame= 0; frame < 240; frame++)
+	{
+		std::this_thread::sleep_until(start + std::chrono::microseconds(int64_t(frame) * 1000000 / k_fps));
+		sender.tap->submitClientPicture(view);
+		hasPicture=
+			receiver.tap->takeNewestClientPicture(hasPicture, received.color.frameIndex, received) || hasPicture;
+	}
+
+	CHECK(hasPicture);
+	CHECK(received.color.width == k_width && received.color.height == k_height);
+	CHECK(received.depth.width == k_width / 2 && received.depth.height == k_height / 2);
+	CHECK(received.shadow.width == k_width / 2 && received.shadow.height == k_height / 2);
+	CHECK(received.depth.pixels.size() == size_t(k_width / 2) * size_t(k_height / 2) * 4);
+
+	if (hasPicture && received.depth.pixels.size() == size_t(k_width / 2) * size_t(k_height / 2) * 4)
+	{
+		const auto depthAt= [&](int x, int y)
+		{ return unpackClientDepth(received.depth.pixels.data() + (size_t(y) * size_t(k_width / 2) + size_t(x)) * 4); };
+		const auto shadowAt= [&](int x, int y)
+		{ return int(received.shadow.pixels[(size_t(y) * size_t(k_width / 2) + size_t(x)) * 4]); };
+
+		float worstDrawn= 0.f;
+
+		for (int y= k_top / 2 + 4; y < k_bottom / 2 - 4; y++)
+		{
+			for (int x= k_left / 2 + 4; x < k_right / 2 - 4; x++)
+			{
+				worstDrawn= std::max(worstDrawn, std::abs(depthAt(x, y) - k_drawnDepth));
+			}
+		}
+
+		std::printf("  drawn depth is off by at most %.5f of the range, the room's corner reads %.4f, shadow %d\n",
+					double(worstDrawn), double(depthAt(4, 4)), shadowAt(k_width / 4, k_height / 4));
+
+		// One part in 219 is what the coarse tile alone would give.
+		CHECK(worstDrawn < 1.f / 219.f);
+		// Just outside the drawn part the depth is the drawn part's, filled in.
+		CHECK(std::abs(depthAt(k_left / 2 - 3, k_height / 4) - k_drawnDepth) < 0.02f);
+		// Far from it the room's own depth stands.
+		CHECK(std::abs(depthAt(4, 4) - k_roomDepth) < 0.02f);
+		CHECK(std::abs(shadowAt(k_width / 4, k_height / 4) - int(k_shade)) <= 6);
+	}
+
+	// The color-only take works on a client receiver too.
+	RgbaPicture colorOnly;
+	CHECK(receiver.tap->takeNewestPicture(false, 0, colorOnly));
+	CHECK(colorOnly.width == k_width && colorOnly.height == k_height);
+	CHECK(receiver.tap->getStats().decodeErrors == 0);
+}
+
+// A tap that sends pictures cannot join an editor that waits for a client:
+// the two say so at the hello and the link ends.
+void testLayoutMismatch()
+{
+	std::printf("a picture sender against a client receiver\n");
+
+	InMemorySignalingHub hub;
+	Receiver receiver;
+	Sender sender;
+
+	openPair(hub, receiver, sender, StreamLayout::client, StreamLayout::picture);
+
+	CHECK(waitFor([&] { return sender.tap->getStats().link.state == LinkState::ended; }, k_connectTimeoutMs));
+	std::printf("  the sender's link ended: %s\n", sender.tap->getStats().link.endReason.c_str());
+	CHECK(!sender.tap->getStats().link.endReason.empty());
+}
 } // namespace
 
 int main()
 {
 	testPictures();
 	testNoEncoder();
+	testClientPictures();
+	testLayoutMismatch();
 	return finishTests("test_tap_video");
 }

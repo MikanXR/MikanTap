@@ -1,12 +1,17 @@
 #include "TapVideo.h"
 
 #include "Clock.h"
+#include "EncoderBudget.h"
+#include "GpuAtlas.h"
 #include "VideoCodec.h"
 
 #include <windows.h>
 
+#include <d3d11.h>
 #include <dxgi.h>
 #include <wrl/client.h>
+
+#include <cstring>
 
 #include <atomic>
 #include <mutex>
@@ -91,8 +96,9 @@ public:
 		: m_settings(settings)
 		, m_callbacks(std::move(callbacks))
 		, m_targetKbps(settings.link.startKbps)
+		, m_budget(settings.fps)
 	{
-		m_settings.link.streamFormat= k_atlasStreamFormat;
+		m_settings.link.streamFormat= getStreamFormat(m_settings.layout);
 	}
 
 	// The link goes first. Its destructor returns once none of its threads is
@@ -129,6 +135,64 @@ public:
 
 	void submitPicture(const RgbaPictureView& picture) override
 	{
+		m_isAtlasTexture= false;
+		submitAtlas(
+			[&](int& atlasWidth, int& atlasHeight)
+			{
+				return m_settings.layout == StreamLayout::picture
+					   && packAtlas(picture, m_atlas, atlasWidth, atlasHeight);
+			});
+	}
+
+	void submitClientPicture(const ClientPictureView& picture) override
+	{
+		m_isAtlasTexture= false;
+		submitAtlas(
+			[&](int& atlasWidth, int& atlasHeight)
+			{
+				return m_settings.layout == StreamLayout::client
+					   && packClientAtlas(picture, m_atlas, atlasWidth, atlasHeight);
+			});
+	}
+
+	bool submitTextures(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged) override
+	{
+		bool hasFailed= false;
+
+		submitAtlas(
+			[&](int& atlasWidth, int& atlasHeight)
+			{
+				std::string error;
+				const bool isDrawn= drawAtlas(gpu, sources, maxPictureWidth, isChanged, atlasWidth, atlasHeight, error);
+
+				hasFailed= !isDrawn && !error.empty();
+				m_isAtlasTexture= isDrawn;
+
+				std::lock_guard<std::mutex> lock(m_statsMutex);
+				m_isAtlasOnGpu= isDrawn;
+				m_gpuError= error;
+				return isDrawn;
+			});
+
+		// A read back that failed after the atlas was drawn
+		if (!m_readBackError.empty())
+		{
+			std::lock_guard<std::mutex> lock(m_statsMutex);
+
+			m_isAtlasOnGpu= false;
+			m_gpuError= m_readBackError;
+			m_readBackError.clear();
+			hasFailed= true;
+		}
+
+		return !hasFailed;
+	}
+
+	// Packs an atlas with packAtlas, which fills m_atlas and gives its size,
+	// then encodes and sends it
+	template <typename PackAtlas>
+	void submitAtlas(PackAtlas packAtlasInto)
+	{
 		std::lock_guard<std::mutex> submitLock(m_submitMutex);
 
 		// The link's own word on its state, which is ahead of the callback
@@ -141,7 +205,7 @@ public:
 		int atlasWidth= 0;
 		int atlasHeight= 0;
 
-		if (!packAtlas(picture, m_atlas, atlasWidth, atlasHeight))
+		if (!packAtlasInto(atlasWidth, atlasHeight))
 		{
 			return;
 		}
@@ -161,12 +225,16 @@ public:
 			return;
 		}
 
-		const int targetKbps= m_targetKbps.load();
+		// The encoder shares a second's bits over its nominal frame rate, so
+		// pictures that come slower are given a larger second to share
+		m_budget.addPicture(nowMicros());
 
-		if (targetKbps != m_encoderKbps)
+		const int encoderKbps= m_budget.getEncoderKbps(m_targetKbps.load());
+
+		if (encoderKbps != m_encoderKbps)
 		{
-			m_encoder->setBitrate(targetKbps);
-			m_encoderKbps= targetKbps;
+			m_encoder->setBitrate(encoderKbps);
+			m_encoderKbps= encoderKbps;
 		}
 
 		if (m_isKeyframeNeeded.exchange(false))
@@ -177,8 +245,23 @@ public:
 		std::vector<EncodedFrame> finished;
 		std::string error;
 		const int64_t encodeStart= nowMicros();
+		const bool isTextureEncoded= m_isAtlasTexture && m_encoder->takesTextures();
 
-		if (!m_encoder->encode(m_atlas.data(), m_nextFrameIndex, finished, error))
+		// An atlas drawn on the card goes to the encoder as it is when the
+		// encoder takes textures. For any other it is read back, once for each
+		// atlas drawn.
+		if (m_isAtlasTexture && !isTextureEncoded && m_isReadBackStale)
+		{
+			if (!readAtlasBack(m_readBackError))
+			{
+				return;
+			}
+
+			m_isReadBackStale= false;
+		}
+
+		if (!(isTextureEncoded ? m_encoder->encodeTexture(m_gpuTexture.Get(), m_nextFrameIndex, finished, error)
+							   : m_encoder->encode(m_atlas.data(), m_nextFrameIndex, finished, error)))
 		{
 			m_encoder.reset();
 
@@ -214,6 +297,8 @@ public:
 		stats.encodeMs= m_encodeMs;
 		stats.pictureWidth= m_pictureWidth;
 		stats.pictureHeight= m_pictureHeight;
+		stats.isAtlasOnGpu= m_isAtlasOnGpu;
+		stats.gpuError= m_gpuError;
 		return stats;
 	}
 
@@ -225,6 +310,168 @@ public:
 	}
 
 private:
+	// Draws the atlas of these textures on the graphics card, into
+	// m_gpuTexture. False with no error when there is nothing to draw, and
+	// with one when the card cannot do it.
+	bool drawAtlas(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
+				   int& outAtlasWidth, int& outAtlasHeight, std::string& error)
+	{
+		if (sources.color == nullptr)
+		{
+			return false;
+		}
+
+		D3D11_TEXTURE2D_DESC color= {};
+		GpuAtlasSize size;
+
+		sources.color->GetDesc(&color);
+
+		if (!GpuAtlas::getSize(m_settings.layout, int(color.Width), int(color.Height), maxPictureWidth, size))
+		{
+			return false;
+		}
+
+		if (m_gpu != &gpu || !m_gpuAtlas)
+		{
+			m_gpuTexture.Reset();
+			m_gpu= &gpu;
+			m_gpuAtlas= GpuAtlas::create(gpu, error);
+
+			if (!m_gpuAtlas)
+			{
+				return false;
+			}
+		}
+
+		bool isNew= false;
+
+		if (!m_gpuTexture || size.atlasWidth != m_gpuAtlasWidth || size.atlasHeight != m_gpuAtlasHeight)
+		{
+			if (!makeAtlasTextures(gpu, size, error))
+			{
+				return false;
+			}
+
+			isNew= true;
+		}
+
+		if (isChanged || isNew)
+		{
+			if (!m_gpuAtlas->render(m_settings.layout, sources, size, m_gpuLuma.Get(), m_gpuChroma.Get(), error))
+			{
+				m_gpuTexture.Reset();
+				return false;
+			}
+
+			m_isReadBackStale= true;
+		}
+
+		outAtlasWidth= size.atlasWidth;
+		outAtlasHeight= size.atlasHeight;
+		return true;
+	}
+
+	// The atlas as one NV12 texture, its two planes as targets, and a texture
+	// to read it back through
+	bool makeAtlasTextures(GpuContext& gpu, const GpuAtlasSize& size, std::string& error)
+	{
+		ID3D11Device* device= gpu.getDevice();
+		D3D11_TEXTURE2D_DESC description= {};
+
+		description.Width= UINT(size.atlasWidth);
+		description.Height= UINT(size.atlasHeight);
+		description.MipLevels= 1;
+		description.ArraySize= 1;
+		description.Format= DXGI_FORMAT_NV12;
+		description.SampleDesc.Count= 1;
+		description.Usage= D3D11_USAGE_DEFAULT;
+		description.BindFlags= D3D11_BIND_RENDER_TARGET;
+
+		D3D11_RENDER_TARGET_VIEW_DESC view= {};
+
+		view.ViewDimension= D3D11_RTV_DIMENSION_TEXTURE2D;
+
+		m_gpuTexture.Reset();
+		m_gpuLuma.Reset();
+		m_gpuChroma.Reset();
+		m_gpuStaging.Reset();
+
+		HRESULT result= device->CreateTexture2D(&description, nullptr, &m_gpuTexture);
+
+		if (SUCCEEDED(result))
+		{
+			view.Format= DXGI_FORMAT_R8_UNORM;
+			result= device->CreateRenderTargetView(m_gpuTexture.Get(), &view, &m_gpuLuma);
+		}
+
+		if (SUCCEEDED(result))
+		{
+			view.Format= DXGI_FORMAT_R8G8_UNORM;
+			result= device->CreateRenderTargetView(m_gpuTexture.Get(), &view, &m_gpuChroma);
+		}
+
+		description.Usage= D3D11_USAGE_STAGING;
+		description.BindFlags= 0;
+		description.CPUAccessFlags= D3D11_CPU_ACCESS_READ;
+
+		if (SUCCEEDED(result))
+		{
+			result= device->CreateTexture2D(&description, nullptr, &m_gpuStaging);
+		}
+
+		if (FAILED(result))
+		{
+			char text[96];
+
+			std::snprintf(text, sizeof(text), "the graphics card cannot draw into an NV12 texture (0x%08lX)",
+						  static_cast<unsigned long>(result));
+			m_gpuTexture.Reset();
+			error= text;
+			return false;
+		}
+
+		m_gpuAtlasWidth= size.atlasWidth;
+		m_gpuAtlasHeight= size.atlasHeight;
+		return true;
+	}
+
+	// One read of the atlas into m_atlas, in place of a read of every picture
+	// that went into it
+	bool readAtlasBack(std::string& error)
+	{
+		ID3D11DeviceContext* context= m_gpu->getContext();
+		D3D11_MAPPED_SUBRESOURCE mapped= {};
+
+		context->CopyResource(m_gpuStaging.Get(), m_gpuTexture.Get());
+
+		const HRESULT result= context->Map(m_gpuStaging.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+
+		if (FAILED(result))
+		{
+			char text[96];
+
+			std::snprintf(text, sizeof(text), "the atlas could not be read back (0x%08lX)",
+						  static_cast<unsigned long>(result));
+			error= text;
+			return false;
+		}
+
+		// The chroma rows follow the luma rows, each at the texture's pitch.
+		const int rows= m_gpuAtlasHeight + m_gpuAtlasHeight / 2;
+		const auto* source= static_cast<const uint8_t*>(mapped.pData);
+
+		m_atlas.resize(size_t(m_gpuAtlasWidth) * size_t(rows));
+
+		for (int row= 0; row < rows; row++)
+		{
+			std::memcpy(m_atlas.data() + size_t(row) * size_t(m_gpuAtlasWidth), source + size_t(row) * mapped.RowPitch,
+						size_t(m_gpuAtlasWidth));
+		}
+
+		context->Unmap(m_gpuStaging.Get(), 0);
+		return true;
+	}
+
 	// Opens the first encoder on the list that takes the atlas size. Leaves
 	// m_encoder empty, and the reasons in the stats, when none does.
 	void openEncoder()
@@ -242,8 +489,11 @@ private:
 			settings.width= m_atlasWidth;
 			settings.height= m_atlasHeight;
 			settings.fps= m_settings.fps;
-			settings.bitrateKbps= m_targetKbps.load();
+			settings.bitrateKbps= m_budget.getEncoderKbps(m_targetKbps.load());
 			settings.bufferFrames= name == "nvenc" ? k_nvencBufferFrames : 0;
+			// With the atlas drawn on the card, an encoder that can read it
+			// there is given the device it is on.
+			settings.device= m_isAtlasTexture && m_gpu != nullptr ? m_gpu->getDevice() : nullptr;
 			// AMD's encoder keeps the bitrate it was opened at in constant
 			// bitrate mode, whatever it is asked for later. Peak constrained,
 			// it follows a change within a quarter of a second and its frames
@@ -294,7 +544,24 @@ private:
 	int m_atlasWidth= 0;
 	int m_atlasHeight= 0;
 	int m_encoderKbps= 0;
+	EncoderBudget m_budget;
 	uint32_t m_nextFrameIndex= 0;
+
+	// The atlas pass and what it draws into, made at the first textures and
+	// again for another device or another size
+	GpuContext* m_gpu= nullptr;
+	std::unique_ptr<GpuAtlas> m_gpuAtlas;
+	ComPtr<ID3D11Texture2D> m_gpuTexture;
+	ComPtr<ID3D11RenderTargetView> m_gpuLuma;
+	ComPtr<ID3D11RenderTargetView> m_gpuChroma;
+	ComPtr<ID3D11Texture2D> m_gpuStaging;
+	int m_gpuAtlasWidth= 0;
+	int m_gpuAtlasHeight= 0;
+	// This call's atlas is m_gpuTexture, where otherwise it is m_atlas
+	bool m_isAtlasTexture= false;
+	// m_gpuTexture was drawn since it was last read back into m_atlas
+	bool m_isReadBackStale= false;
+	std::string m_readBackError;
 
 	mutable std::mutex m_statsMutex;
 	std::string m_encoderDescription;
@@ -302,6 +569,8 @@ private:
 	double m_encodeMs= 0.0;
 	int m_pictureWidth= 0;
 	int m_pictureHeight= 0;
+	bool m_isAtlasOnGpu= false;
+	std::string m_gpuError;
 
 	// Declared last, so the callbacks it makes find everything above in place.
 	std::unique_ptr<SenderLink> m_link;

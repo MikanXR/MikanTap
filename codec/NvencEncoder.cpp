@@ -31,6 +31,8 @@ public:
 	{
 		if (m_encoder != nullptr)
 		{
+			unregisterTexture();
+
 			if (m_inputBuffer != nullptr)
 			{
 				m_api.nvEncDestroyInputBuffer(m_encoder, m_inputBuffer);
@@ -75,7 +77,14 @@ public:
 			return false;
 		}
 
-		if (!createDevice(error))
+		// A device of the caller's is where its textures are. It has to be on
+		// the NVIDIA card, which opening the session on it finds out.
+		if (settings.device != nullptr)
+		{
+			m_device= settings.device;
+			m_takesTextures= true;
+		}
+		else if (!createDevice(error))
 		{
 			return false;
 		}
@@ -220,13 +229,96 @@ public:
 
 		m_api.nvEncUnlockInputBuffer(m_encoder, m_inputBuffer);
 
+		return encodeInput(m_inputBuffer, NV_ENC_BUFFER_FORMAT_NV12, lock.pitch, frameIndex, finished, error);
+	}
+
+	bool takesTextures() const override { return m_takesTextures; }
+
+	bool encodeTexture(ID3D11Texture2D* nv12, uint32_t frameIndex, std::vector<EncodedFrame>& finished,
+					   std::string& error) override
+	{
+		if (!m_takesTextures || nv12 == nullptr)
+		{
+			error= "the encoder was not opened for textures";
+			return false;
+		}
+
+		// A texture is made known to the encoder once, and again when it is another.
+		if (nv12 != m_registeredTexture)
+		{
+			unregisterTexture();
+
+			NV_ENC_REGISTER_RESOURCE registration= {};
+			registration.version= NV_ENC_REGISTER_RESOURCE_VER;
+			registration.resourceType= NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX;
+			registration.resourceToRegister= nv12;
+			registration.width= uint32_t(m_settings.width);
+			registration.height= uint32_t(m_settings.height);
+			registration.bufferFormat= NV_ENC_BUFFER_FORMAT_NV12;
+			registration.bufferUsage= NV_ENC_INPUT_IMAGE;
+
+			if (!check(m_api.nvEncRegisterResource(m_encoder, &registration), "registering the frame's texture", error))
+			{
+				return false;
+			}
+
+			m_registeredTexture= nv12;
+			m_registeredResource= registration.registeredResource;
+		}
+
+		NV_ENC_MAP_INPUT_RESOURCE map= {};
+		map.version= NV_ENC_MAP_INPUT_RESOURCE_VER;
+		map.registeredResource= m_registeredResource;
+
+		if (!check(m_api.nvEncMapInputResource(m_encoder, &map), "mapping the frame's texture", error))
+		{
+			return false;
+		}
+
+		const bool isEncoded= encodeInput(map.mappedResource, map.mappedBufferFmt, 0, frameIndex, finished, error);
+
+		m_api.nvEncUnmapInputResource(m_encoder, map.mappedResource);
+		return isEncoded;
+	}
+
+	std::string describe() const override
+	{
+		char text[256];
+		std::snprintf(text, sizeof(text),
+					  "NVIDIA NVENC direct [preset P3, ultra low latency, constant bitrate, rate buffer %s, "
+					  "intra refresh %s, %d rate changes refused%s]",
+					  m_settings.bufferFrames > 0 ? (std::to_string(m_settings.bufferFrames) + " frames").c_str()
+												  : "default",
+					  m_settings.intraRefreshFrames > 1
+						  ? ("over " + std::to_string(m_settings.intraRefreshFrames) + " frames").c_str()
+						  : "off",
+					  m_reconfigureFailures, m_takesTextures ? ", frames as textures" : "");
+		return text;
+	}
+
+private:
+	void unregisterTexture()
+	{
+		if (m_registeredResource != nullptr)
+		{
+			m_api.nvEncUnregisterResource(m_encoder, m_registeredResource);
+			m_registeredResource= nullptr;
+			m_registeredTexture= nullptr;
+		}
+	}
+
+	// Encodes what is in an input the encoder already holds, a buffer of its
+	// own or a mapped texture, and appends the finished frame
+	bool encodeInput(NV_ENC_INPUT_PTR input, NV_ENC_BUFFER_FORMAT format, uint32_t pitch, uint32_t frameIndex,
+					 std::vector<EncodedFrame>& finished, std::string& error)
+	{
 		NV_ENC_PIC_PARAMS picture= {};
 		picture.version= NV_ENC_PIC_PARAMS_VER;
-		picture.inputBuffer= m_inputBuffer;
-		picture.bufferFmt= NV_ENC_BUFFER_FORMAT_NV12;
+		picture.inputBuffer= input;
+		picture.bufferFmt= format;
 		picture.inputWidth= uint32_t(m_settings.width);
 		picture.inputHeight= uint32_t(m_settings.height);
-		picture.inputPitch= lock.pitch;
+		picture.inputPitch= pitch;
 		picture.outputBitstream= m_outputBuffer;
 		picture.pictureStruct= NV_ENC_PIC_STRUCT_FRAME;
 		picture.inputTimeStamp= frameIndex;
@@ -263,22 +355,6 @@ public:
 		return true;
 	}
 
-	std::string describe() const override
-	{
-		char text[256];
-		std::snprintf(text, sizeof(text),
-					  "NVIDIA NVENC direct [preset P3, ultra low latency, constant bitrate, rate buffer %s, "
-					  "intra refresh %s, %d rate changes refused]",
-					  m_settings.bufferFrames > 0 ? (std::to_string(m_settings.bufferFrames) + " frames").c_str()
-												  : "default",
-					  m_settings.intraRefreshFrames > 1
-						  ? ("over " + std::to_string(m_settings.intraRefreshFrames) + " frames").c_str()
-						  : "off",
-					  m_reconfigureFailures);
-		return text;
-	}
-
-private:
 	// The encoder runs on the NVIDIA card, so the device has to be made there.
 	bool createDevice(std::string& error)
 	{
@@ -356,6 +432,10 @@ private:
 	NV_ENC_CONFIG m_config= {};
 	NV_ENC_INPUT_PTR m_inputBuffer= nullptr;
 	NV_ENC_OUTPUT_PTR m_outputBuffer= nullptr;
+	// Opened on a device of the caller's, and the texture of its made known
+	bool m_takesTextures= false;
+	ID3D11Texture2D* m_registeredTexture= nullptr;
+	NV_ENC_REGISTERED_PTR m_registeredResource= nullptr;
 	bool m_wantsKeyframe= false;
 	int m_reconfigureFailures= 0;
 };

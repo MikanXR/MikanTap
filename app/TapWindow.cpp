@@ -304,7 +304,26 @@ void drawSettings(WindowState& state)
 	inputText("Your name", state.settings.displayName);
 	inputText("Lobby code", state.lobbyCode, ImGuiInputTextFlags_CharsUppercase);
 
+	// What is sent: a Spout sender's picture, or a Mikan client on this
+	// machine, which finds MikanTap where it would find an editor
+	const char* const sources[]= {"A Spout sender", "A Mikan client"};
+	int source= state.settings.isClientMode ? 1 : 0;
+
+	if (ImGui::Combo("Send", &source, sources, 2))
+	{
+		state.settings.isClientMode= source == 1;
+	}
+
 	ImGui::PopItemWidth();
+
+	if (state.settings.isClientMode)
+	{
+		ImGui::TextWrapped("Start the Mikan client after you connect. It connects to MikanTap as it would to an "
+						   "editor on this PC, and its color, depth and shadow are sent.");
+		ImGui::EndDisabled();
+		return;
+	}
+
 	ImGui::SetNextItemWidth(-(labelWidth + refreshWidth));
 
 	if (ImGui::BeginCombo("Spout sender", state.settings.lastSender.c_str()))
@@ -335,7 +354,8 @@ void drawConnectButton(WindowState& state)
 	if (state.session == nullptr)
 	{
 		const std::string code= trim(state.lobbyCode);
-		const bool canConnect= !code.empty() && !state.settings.lastSender.empty() && !state.settings.relayUrl.empty();
+		const bool canConnect= !code.empty() && !state.settings.relayUrl.empty()
+							   && (state.settings.isClientMode || !state.settings.lastSender.empty());
 
 		ImGui::BeginDisabled(!canConnect);
 
@@ -350,6 +370,7 @@ void drawConnectButton(WindowState& state)
 			settings.lobbyCode= code;
 			settings.displayName= trim(state.settings.displayName);
 			settings.senderName= state.settings.lastSender;
+			settings.mode= state.settings.isClientMode ? TapMode::mikanClient : TapMode::spoutSender;
 
 			if (settings.displayName.empty())
 			{
@@ -481,9 +502,34 @@ void drawStatus(const TapSessionSnapshot& snapshot)
 			drawRow("Encoder", snapshot.encoderDescription.empty() ? "Not open yet" : snapshot.encoderDescription);
 		}
 
+		// Where the frame that is sent is put together, and why not on the card
+		if (snapshot.isAtlasOnGpu)
+		{
+			drawRow("Frame", "Built on the graphics card");
+		}
+		else
+		{
+			drawRow("Frame",
+					snapshot.gpuNote.empty() ? std::string("Built in memory") : "Built in memory: " + snapshot.gpuNote,
+					!snapshot.gpuNote.empty());
+		}
+
 		if (snapshot.pictureWidth > 0)
 		{
 			drawRow("Picture", formatText("%dx%d", snapshot.pictureWidth, snapshot.pictureHeight));
+		}
+
+		ImGui::EndTable();
+	}
+
+	if (snapshot.mode == TapMode::mikanClient && beginRows("Client"))
+	{
+		drawRow("Client", capitalize(describeClient(snapshot.client).c_str()), !snapshot.client.listenError.empty());
+
+		if (snapshot.client.target.isSet())
+		{
+			drawRow("Buffers", std::string("Color") + (snapshot.client.target.hasDepth ? ", depth" : "")
+								   + (snapshot.client.target.hasShadow ? ", shadow" : ""));
 		}
 
 		ImGui::EndTable();
