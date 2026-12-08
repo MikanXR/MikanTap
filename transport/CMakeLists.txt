@@ -8,6 +8,7 @@ add_library(mikantap_transport STATIC
 	RelayFrames.cpp
 	RelaySignaling.cpp
 	SenderLink.cpp
+	TapControl.cpp
 )
 
 mikantap_set_warnings(mikantap_transport)

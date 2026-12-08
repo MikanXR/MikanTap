@@ -24,6 +24,7 @@ mikantap_add_test(test_reorder_buffer)
 mikantap_add_test(test_rate_controller)
 mikantap_add_test(test_relay_frames)
 mikantap_add_test(test_loopback)
+mikantap_add_test(test_tap_control)
 mikantap_add_test(test_rgba_test_picture mikantap_testpicture)
 
 if(WIN32)

@@ -92,7 +92,7 @@ public:
 		, m_callbacks(std::move(callbacks))
 		, m_targetKbps(settings.link.startKbps)
 	{
-		m_settings.link.streamFormat= k_atlasStreamFormat;
+		m_settings.link.streamFormat= getStreamFormat(m_settings.layout);
 	}
 
 	// The link goes first. Its destructor returns once none of its threads is
@@ -129,6 +129,29 @@ public:
 
 	void submitPicture(const RgbaPictureView& picture) override
 	{
+		submitAtlas(
+			[&](int& atlasWidth, int& atlasHeight)
+			{
+				return m_settings.layout == StreamLayout::picture
+					   && packAtlas(picture, m_atlas, atlasWidth, atlasHeight);
+			});
+	}
+
+	void submitClientPicture(const ClientPictureView& picture) override
+	{
+		submitAtlas(
+			[&](int& atlasWidth, int& atlasHeight)
+			{
+				return m_settings.layout == StreamLayout::client
+					   && packClientAtlas(picture, m_atlas, atlasWidth, atlasHeight);
+			});
+	}
+
+	// Packs an atlas with packAtlas, which fills m_atlas and gives its size,
+	// then encodes and sends it
+	template <typename PackAtlas>
+	void submitAtlas(PackAtlas packAtlasInto)
+	{
 		std::lock_guard<std::mutex> submitLock(m_submitMutex);
 
 		// The link's own word on its state, which is ahead of the callback
@@ -141,7 +164,7 @@ public:
 		int atlasWidth= 0;
 		int atlasHeight= 0;
 
-		if (!packAtlas(picture, m_atlas, atlasWidth, atlasHeight))
+		if (!packAtlasInto(atlasWidth, atlasHeight))
 		{
 			return;
 		}

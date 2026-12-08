@@ -60,6 +60,68 @@ bool packAtlas(const RgbaPictureView& picture, std::vector<uint8_t>& nv12, int& 
 bool unpackAtlas(const uint8_t* luma, int lumaStrideBytes, const uint8_t* chroma, int chromaStrideBytes, int atlasWidth,
 				 int atlasHeight, RgbaPicture& outPicture);
 
+// What a link's pictures hold, which names the atlas both ends must agree on
+enum class StreamLayout
+{
+	// One picture with alpha: atlas layout version 1
+	picture,
+	// A Mikan client's color, depth and shadow: the client atlas
+	client,
+};
+
+// The stream format of the client atlas
+constexpr const char* k_clientAtlasStreamFormat= "atlas-2";
+
+const char* getStreamFormat(StreamLayout layout);
+
+// What a Mikan client publishes for one frame, owned by someone else. depth is
+// the client's normalized depth, 0 at its camera's near plane and 1 at the far
+// plane, packed across the four bytes of each pixel as the client API packs
+// it. shadow is a brightness, read from its red channel. Either may be left
+// empty, and either may be another size than color.
+struct ClientPictureView
+{
+	RgbaPictureView color;
+	RgbaPictureView depth;
+	RgbaPictureView shadow;
+};
+
+// A client's frame with its own storage. depth is packed as the client API
+// packs it, and shadow is gray with full alpha. Both are half color's size.
+// The frame's index is color's.
+struct ClientPicture
+{
+	RgbaPicture color;
+	RgbaPicture depth;
+	RgbaPicture shadow;
+};
+
+// The client API's packing of a normalized depth across four bytes
+void packClientDepth(float depth, uint8_t* outRgba);
+float unpackClientDepth(const uint8_t* rgba);
+
+// The client atlas, for a W by H color picture:
+// - the atlas is 2W by H + H/2, in NV12
+// - its top H rows are atlas layout version 1: color, then alpha
+// - the strip under them holds four tiles of W/2 by H/2, in luma with chroma
+//   128: coarse depth, fine depth, shadow, and one unused
+// - coarse depth is 16 + depth * 219. Fine depth is the same depth as a
+//   triangle wave of 16 runs over the range, so the two together resolve one
+//   part in 3504 where coarse alone resolves one in 219.
+// - a depth sample is the nearest pixel of its block that color was drawn on,
+//   and the samples around the drawn ones are filled with their depth
+// - W and H are multiples of four. A picture loses what is over.
+//
+// Fills nv12 with the client atlas for a frame. False when color is empty or
+// wider than k_maxPictureWidth.
+bool packClientAtlas(const ClientPictureView& picture, std::vector<uint8_t>& nv12, int& outAtlasWidth,
+					 int& outAtlasHeight);
+
+// Turns a decoded client atlas back into the frame it holds. False when the
+// size is not one a client atlas can have.
+bool unpackClientAtlas(const uint8_t* luma, int lumaStrideBytes, const uint8_t* chroma, int chromaStrideBytes,
+					   int atlasWidth, int atlasHeight, ClientPicture& outPicture);
+
 struct TapSenderSettings
 {
 	// streamFormat is set by the sender and need not be filled in
@@ -69,6 +131,8 @@ struct TapSenderSettings
 	// hardware encoder through Media Foundation, else the software one.
 	std::string encoderName= "auto";
 	int fps= 60;
+	// What this sender's pictures hold. The editor's end must name the same.
+	StreamLayout layout= StreamLayout::picture;
 };
 
 struct TapSenderStats
@@ -110,6 +174,10 @@ public:
 	// keyframe. Does nothing unless the link is connected.
 	virtual void submitPicture(const RgbaPictureView& picture)= 0;
 
+	// The same for a sender whose layout is client: the frame to send now.
+	// Each does nothing on a sender of the other layout.
+	virtual void submitClientPicture(const ClientPictureView& picture)= 0;
+
 	// False unless the link is connected
 	virtual bool sendMessage(const std::string& message)= 0;
 
@@ -147,9 +215,11 @@ public:
 	};
 
 	// Creates a lobby and waits for one tap. testHooks is for tests and
-	// measuring tools, and null everywhere else.
+	// measuring tools, and null everywhere else. A tap whose layout is not
+	// this one is turned away when it says hello.
 	static std::unique_ptr<TapReceiver> create(std::unique_ptr<ISignaling> signaling, const LinkSettings& settings,
-											   Callbacks callbacks, const ReceiverTestHooks* testHooks= nullptr);
+											   Callbacks callbacks, const ReceiverTestHooks* testHooks= nullptr,
+											   StreamLayout layout= StreamLayout::picture);
 
 	virtual ~TapReceiver()= default;
 
@@ -162,6 +232,10 @@ public:
 	// recovered. Decoding happens on the receiver's own thread, so this only
 	// copies. Pass hasLastFrameIndex false to take whatever is newest.
 	virtual bool takeNewestPicture(bool hasLastFrameIndex, uint32_t lastFrameIndex, RgbaPicture& outPicture)= 0;
+
+	// The same, with the frame's depth and shadow. On a receiver whose layout
+	// is picture those two come back empty.
+	virtual bool takeNewestClientPicture(bool hasLastFrameIndex, uint32_t lastFrameIndex, ClientPicture& outPicture)= 0;
 
 	// False unless the link is connected
 	virtual bool sendMessage(const std::string& message)= 0;

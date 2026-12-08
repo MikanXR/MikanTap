@@ -7,7 +7,7 @@ This repository holds the libraries that do that, the MikanTap app that a person
 ## Layout
 
 - `transport/`: the link library, `mikantap_transport`. A `SenderLink` and a `ReceiverLink` over a relay lobby, carrying H.264 access units one way and messages both ways. Start with `TapLink.h` and `Signaling.h`.
-- `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link.
+- `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link, or a client's color, depth and shadow, and the two atlas layouts they travel in.
 - `app/`: the MikanTap app. It reads a Spout2 sender and sends its pictures to an editor.
 - `testpicture/`: the RGBA test picture that the tools send and the tests check.
 - `tests/`: the tests, one executable for each group, run by CTest.

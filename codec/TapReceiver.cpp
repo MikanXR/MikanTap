@@ -23,8 +23,9 @@ constexpr double k_timingBlend= 1.0 / 16.0;
 class TapReceiverImpl final : public TapReceiver
 {
 public:
-	explicit TapReceiverImpl(Callbacks callbacks)
+	TapReceiverImpl(Callbacks callbacks, StreamLayout layout)
 		: m_callbacks(std::move(callbacks))
+		, m_layout(layout)
 	{
 	}
 
@@ -113,7 +114,7 @@ public:
 
 		LinkSettings linkSettings= settings;
 
-		linkSettings.streamFormat= k_atlasStreamFormat;
+		linkSettings.streamFormat= getStreamFormat(m_layout);
 		m_link= ReceiverLink::create(std::move(signaling), linkSettings, std::move(callbacks), testHooks);
 
 		// Started once the link is there for it to call.
@@ -127,8 +128,20 @@ public:
 	{
 		std::lock_guard<std::mutex> lock(m_pictureMutex);
 
-		// Frame indices wrap, so newer is a signed distance.
-		if (!m_hasNewest || (hasLastFrameIndex && int32_t(m_newest.frameIndex - lastFrameIndex) <= 0))
+		if (!isNewestNewer(hasLastFrameIndex, lastFrameIndex))
+		{
+			return false;
+		}
+
+		outPicture= m_newest.color;
+		return true;
+	}
+
+	bool takeNewestClientPicture(bool hasLastFrameIndex, uint32_t lastFrameIndex, ClientPicture& outPicture) override
+	{
+		std::lock_guard<std::mutex> lock(m_pictureMutex);
+
+		if (!isNewestNewer(hasLastFrameIndex, lastFrameIndex))
 		{
 			return false;
 		}
@@ -152,8 +165,8 @@ public:
 
 		std::lock_guard<std::mutex> lock(m_pictureMutex);
 		stats.decodeMs= m_decodeMs;
-		stats.pictureWidth= m_newest.width;
-		stats.pictureHeight= m_newest.height;
+		stats.pictureWidth= m_newest.color.width;
+		stats.pictureHeight= m_newest.color.height;
 		stats.decodeErrors= m_decodeErrors;
 		return stats;
 	}
@@ -175,6 +188,13 @@ private:
 		bool isShowable= false;
 	};
 
+	// Called with m_pictureMutex held. Frame indices wrap, so newer is a
+	// signed distance.
+	bool isNewestNewer(bool hasLastFrameIndex, uint32_t lastFrameIndex) const
+	{
+		return m_hasNewest && !(hasLastFrameIndex && int32_t(m_newest.color.frameIndex - lastFrameIndex) <= 0);
+	}
+
 	void runDecoding()
 	{
 		// The decoder is made, used and destroyed on this thread alone.
@@ -184,7 +204,7 @@ private:
 
 		std::deque<FedFrame> fedFrames;
 		std::vector<DecodedFrame> decoded;
-		RgbaPicture unpacked;
+		ClientPicture unpacked;
 		// True from a frame the decoder did not get, or refused, until the
 		// next keyframe: what it returns in between is not to be shown. The
 		// link is told too, so it asks the tap for that keyframe, but frames
@@ -279,15 +299,21 @@ private:
 					continue;
 				}
 
-				if (!unpackAtlas(picture.luma.data(), picture.width, picture.chroma.data(), picture.width,
-								 picture.width, picture.height, unpacked))
+				const bool isUnpacked=
+					m_layout == StreamLayout::client
+						? unpackClientAtlas(picture.luma.data(), picture.width, picture.chroma.data(), picture.width,
+											picture.width, picture.height, unpacked)
+						: unpackAtlas(picture.luma.data(), picture.width, picture.chroma.data(), picture.width,
+									  picture.width, picture.height, unpacked.color);
+
+				if (!isUnpacked)
 				{
 					std::lock_guard<std::mutex> lock(m_pictureMutex);
 					m_decodeErrors++;
 					continue;
 				}
 
-				unpacked.frameIndex= picture.frameIndex;
+				unpacked.color.frameIndex= picture.frameIndex;
 
 				// The swap leaves the last picture's storage here for the next one.
 				std::lock_guard<std::mutex> lock(m_pictureMutex);
@@ -301,6 +327,7 @@ private:
 	}
 
 	const Callbacks m_callbacks;
+	const StreamLayout m_layout;
 
 	mutable std::mutex m_queueMutex;
 	std::condition_variable m_queueCondition;
@@ -313,7 +340,7 @@ private:
 
 	// Held only to copy or swap, never while decoding
 	mutable std::mutex m_pictureMutex;
-	RgbaPicture m_newest;
+	ClientPicture m_newest;
 	bool m_hasNewest= false;
 	double m_decodeMs= 0.0;
 	uint64_t m_decodeErrors= 0;
@@ -324,9 +351,10 @@ private:
 } // namespace
 
 std::unique_ptr<TapReceiver> TapReceiver::create(std::unique_ptr<ISignaling> signaling, const LinkSettings& settings,
-												 Callbacks callbacks, const ReceiverTestHooks* testHooks)
+												 Callbacks callbacks, const ReceiverTestHooks* testHooks,
+												 StreamLayout layout)
 {
-	auto receiver= std::make_unique<TapReceiverImpl>(std::move(callbacks));
+	auto receiver= std::make_unique<TapReceiverImpl>(std::move(callbacks), layout);
 	receiver->open(std::move(signaling), settings, testHooks);
 	return receiver;
 }
