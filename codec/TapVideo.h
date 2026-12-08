@@ -15,6 +15,9 @@
 
 namespace mikantap
 {
+class GpuContext;
+struct GpuAtlasSources;
+
 // The name both ends give LinkSettings::streamFormat. It changes with anything
 // that changes how a picture is laid out or coded in the atlas.
 constexpr const char* k_atlasStreamFormat= "atlas-1";
@@ -145,6 +148,10 @@ struct TapSenderStats
 	double encodeMs= 0.0;
 	int pictureWidth= 0;
 	int pictureHeight= 0;
+	// The last atlas was built on the graphics card, from textures
+	bool isAtlasOnGpu= false;
+	// Why the graphics card could not build the atlas. Empty when it can.
+	std::string gpuError;
 };
 
 // The tap's end. Every callback runs on a thread the sender owns, never inside a
@@ -177,6 +184,17 @@ public:
 	// The same for a sender whose layout is client: the frame to send now.
 	// Each does nothing on a sender of the other layout.
 	virtual void submitClientPicture(const ClientPictureView& picture)= 0;
+
+	// The picture or the client's frame to send now, as textures on gpu's
+	// device, for a sender of either layout. The atlas is built on the graphics
+	// card, and a color texture wider than maxPictureWidth is scaled to it. 0
+	// is the widest picture that can be sent. isChanged is false when the
+	// textures hold what they held at the last call, and the last atlas is then
+	// sent again as it is. Call it from the thread that uses gpu's context.
+	// False when the graphics card cannot build the atlas, with the reason in
+	// the stats: the pictures then have to come as pixels.
+	virtual bool submitTextures(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth,
+								bool isChanged)= 0;
 
 	// False unless the link is connected
 	virtual bool sendMessage(const std::string& message)= 0;

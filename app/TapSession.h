@@ -39,6 +39,12 @@ class TapSender;
 // The thread that made the session reads its state through getSnapshot() and
 // getPreview(), and may stop it at any time.
 
+namespace mikantap
+{
+class GpuAtlas;
+class GpuContext;
+} // namespace mikantap
+
 namespace mikantap::app
 {
 class GeometryServer;
@@ -66,6 +72,9 @@ struct TapSessionSettings
 	// Take only a path through the relay's TURN servers, for testing them
 	bool forceRelay= false;
 	int fps= 60;
+	// Capture to textures and build the atlas on the graphics card. Off, every
+	// picture is copied to memory and the atlas is built there.
+	bool useGpu= true;
 };
 
 // Everything the UI shows, copied out in one piece
@@ -94,6 +103,10 @@ struct TapSessionSnapshot
 	std::string encoderError;
 	int pictureWidth= 0;
 	int pictureHeight= 0;
+	// The atlas is built on the graphics card, and why not when it is not and
+	// was meant to be
+	bool isAtlasOnGpu= false;
+	std::string gpuNote;
 
 	CaptureStatus capture;
 
@@ -112,8 +125,9 @@ const char* describeLink(const TapSessionSnapshot& snapshot);
 class TapSession
 {
 public:
-	// The session starts at once. Its capture reads through a Direct3D 11
-	// device of its own, so the UI's device is never touched by the worker.
+	// The session starts at once. Its capture and its atlas use a Direct3D 11
+	// device of the session's own, so the UI's device is never touched by the
+	// worker.
 	explicit TapSession(const TapSessionSettings& settings);
 	// Stops the session if stop() was not called
 	~TapSession();
@@ -141,6 +155,8 @@ private:
 	// Called from the TapSender's threads
 	void onEditorMessage(const std::string& message);
 	void followClient();
+	std::unique_ptr<CaptureSource> makeSource() const;
+	void leaveGpu(const std::string& reason);
 	void capturePicture();
 	void submitPicture();
 	void updateSnapshot();
@@ -153,6 +169,13 @@ private:
 	std::mutex m_eventMutex;
 	std::deque<LinkState> m_linkStates;
 
+	// The device the pictures are captured and drawn on. Null when they go
+	// through memory. Declared before what uses it, so it is destroyed after.
+	std::unique_ptr<GpuContext> m_gpu;
+	// An atlas pass of the session's own, for the preview alone
+	std::unique_ptr<GpuAtlas> m_previewPass;
+	std::string m_gpuNote;
+
 	// The worker's own state
 	// Null in mikanClient mode until the client has said where its pictures are
 	std::unique_ptr<CaptureSource> m_source;
@@ -164,6 +187,8 @@ private:
 	std::chrono::steady_clock::time_point m_nextTryTime;
 	CapturedFrame m_frame;
 	bool m_hasPicture= false;
+	// The frame has changed since it was last submitted
+	bool m_isFrameNew= false;
 	uint64_t m_pictureSerial= 0;
 	std::chrono::steady_clock::time_point m_lastPreviewTime;
 

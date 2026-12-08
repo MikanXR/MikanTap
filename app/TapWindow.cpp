@@ -502,6 +502,18 @@ void drawStatus(const TapSessionSnapshot& snapshot)
 			drawRow("Encoder", snapshot.encoderDescription.empty() ? "Not open yet" : snapshot.encoderDescription);
 		}
 
+		// Where the frame that is sent is put together, and why not on the card
+		if (snapshot.isAtlasOnGpu)
+		{
+			drawRow("Frame", "Built on the graphics card");
+		}
+		else
+		{
+			drawRow("Frame",
+					snapshot.gpuNote.empty() ? std::string("Built in memory") : "Built in memory: " + snapshot.gpuNote,
+					!snapshot.gpuNote.empty());
+		}
+
 		if (snapshot.pictureWidth > 0)
 		{
 			drawRow("Picture", formatText("%dx%d", snapshot.pictureWidth, snapshot.pictureHeight));

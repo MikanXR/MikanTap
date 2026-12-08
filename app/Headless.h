@@ -19,6 +19,9 @@ struct HeadlessOptions
 	// Where a Mikan client finds the stand-in. 0 is the editor's own port.
 	int clientPort= 0;
 	bool forceRelay= false;
+	// Copy every picture to memory and build the atlas there, where the
+	// default captures to textures and builds it on the graphics card
+	bool useProcessorAtlas= false;
 	// 0 runs until Ctrl+C
 	int seconds= 0;
 };

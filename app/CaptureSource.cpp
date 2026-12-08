@@ -1,5 +1,7 @@
 #include "CaptureSource.h"
 
+#include "GpuAtlas.h"
+
 #include <cstring>
 #include <utility>
 
@@ -48,41 +50,71 @@ void fitToWidth(std::vector<uint8_t>& pixels, int& width, int& height, int targe
 class SpoutSenderSource final : public CaptureSource
 {
 public:
-	explicit SpoutSenderSource(const std::string& senderName)
-		: m_capture(senderName)
+	SpoutSenderSource(const std::string& senderName, GpuContext* gpu)
+		: m_capture(senderName, 0, gpu != nullptr ? gpu->getDevice() : nullptr)
+		, m_isOnGpu(gpu != nullptr)
 	{
 	}
 
 	bool capture(CapturedFrame& inOutFrame) override
 	{
+		if (m_isOnGpu)
+		{
+			return m_capture.captureTexture(inOutFrame.colorTexture, inOutFrame.width, inOutFrame.height);
+		}
+
 		return m_capture.capture(inOutFrame.color, inOutFrame.width, inOutFrame.height);
 	}
 
 	CaptureStatus getStatus() const override { return m_capture.getStatus(); }
+	bool isOutOfReach() const override { return m_capture.isOutOfReach(); }
 
 private:
 	SpoutCapture m_capture;
+	const bool m_isOnGpu;
 };
 
 class ClientSource final : public CaptureSource
 {
 public:
-	explicit ClientSource(const ClientTarget& target)
-		: m_color(target.getSenderPrefix() + "_color", k_widestClientSender)
+	ClientSource(const ClientTarget& target, GpuContext* gpu)
+		: m_color(target.getSenderPrefix() + "_color", k_widestClientSender,
+				  gpu != nullptr ? gpu->getDevice() : nullptr)
+		, m_isOnGpu(gpu != nullptr)
 	{
+		ID3D11Device* device= gpu != nullptr ? gpu->getDevice() : nullptr;
+
 		if (target.hasDepth)
 		{
-			m_depth= std::make_unique<SpoutCapture>(target.getSenderPrefix() + "_depth", k_widestClientSender);
+			m_depth= std::make_unique<SpoutCapture>(target.getSenderPrefix() + "_depth", k_widestClientSender, device);
 		}
 
 		if (target.hasShadow)
 		{
-			m_shadow= std::make_unique<SpoutCapture>(target.getSenderPrefix() + "_shadow", k_widestClientSender);
+			m_shadow=
+				std::make_unique<SpoutCapture>(target.getSenderPrefix() + "_shadow", k_widestClientSender, device);
 		}
 	}
 
 	bool capture(CapturedFrame& inOutFrame) override
 	{
+		if (m_isOnGpu)
+		{
+			// Depth and shadow first, as below. Nothing is fitted: the three
+			// stay the textures the client published.
+			if (m_depth)
+			{
+				m_depth->captureTexture(inOutFrame.depthTexture, inOutFrame.depthWidth, inOutFrame.depthHeight);
+			}
+
+			if (m_shadow)
+			{
+				m_shadow->captureTexture(inOutFrame.shadowTexture, inOutFrame.shadowWidth, inOutFrame.shadowHeight);
+			}
+
+			return m_color.captureTexture(inOutFrame.colorTexture, inOutFrame.width, inOutFrame.height);
+		}
+
 		// Depth and shadow first, so the color that closes a frame is never
 		// older than the two it is sent with.
 		if (m_depth && m_depth->capture(inOutFrame.depth, inOutFrame.depthWidth, inOutFrame.depthHeight))
@@ -105,21 +137,23 @@ public:
 	}
 
 	CaptureStatus getStatus() const override { return m_color.getStatus(); }
+	bool isOutOfReach() const override { return m_color.isOutOfReach(); }
 
 private:
 	SpoutCapture m_color;
 	std::unique_ptr<SpoutCapture> m_depth;
 	std::unique_ptr<SpoutCapture> m_shadow;
+	const bool m_isOnGpu;
 };
 } // namespace
 
-std::unique_ptr<CaptureSource> makeSpoutSenderSource(const std::string& senderName)
+std::unique_ptr<CaptureSource> makeSpoutSenderSource(const std::string& senderName, GpuContext* gpu)
 {
-	return std::make_unique<SpoutSenderSource>(senderName);
+	return std::make_unique<SpoutSenderSource>(senderName, gpu);
 }
 
-std::unique_ptr<CaptureSource> makeClientSource(const ClientTarget& target)
+std::unique_ptr<CaptureSource> makeClientSource(const ClientTarget& target, GpuContext* gpu)
 {
-	return std::make_unique<ClientSource>(target);
+	return std::make_unique<ClientSource>(target, gpu);
 }
 } // namespace mikantap::app

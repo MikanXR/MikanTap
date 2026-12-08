@@ -7,7 +7,7 @@ This repository holds the libraries that do that, the MikanTap app that a person
 ## Layout
 
 - `transport/`: the link library, `mikantap_transport`. A `SenderLink` and a `ReceiverLink` over a relay lobby, carrying H.264 access units one way and messages both ways. Start with `TapLink.h` and `Signaling.h`.
-- `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link, or a client's color, depth and shadow, and the two atlas layouts they travel in.
+- `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link, or a client's color, depth and shadow, and the two atlas layouts they travel in. `GpuAtlas.h` builds either atlas on the graphics card from textures, to the same bytes `Atlas.cpp` builds in memory.
 - `app/`: the MikanTap app. It reads a Spout2 sender and sends its pictures to an editor, or stands in for the editor so that a Mikan client on the same machine can be sent.
 - `testpicture/`: the RGBA test picture that the tools send and the tests check.
 - `tests/`: the tests, one executable for each group, run by CTest.
@@ -150,7 +150,8 @@ What to know:
 - The camera a remote client renders for should stand still. The client's picture arrives later than the camera's pose by the link's delay, so behind a moving camera it lags.
 - A client's picture wider than 1920 pixels is fitted to that width before it is sent. Depth and shadow are sent at half the picture's size.
 - Depth is carried to about one part in 3500 of the camera's range. A client's shadow is sent as a brightness, so a colored shadow arrives gray.
-- A client frame takes longer to pack and encode than a Spout sender's picture. On a slower encoder it is sent at less than 60 frames a second.
+- MikanTap reads the client's three textures on the graphics card and builds the frame it sends there, so the pictures are not copied to memory on the way. The NVIDIA encoder reads that frame on the card too. Any other encoder gets it through one copy to memory.
+- A sender on another graphics adapter than the one MikanTap encodes on cannot be read that way. MikanTap then copies each picture to memory and builds the frame there, which takes several times as long, and the Status panel says so.
 
 The sender is read through a Direct3D 11 device that MikanTap opens for that alone, on whichever graphics card the sender is on.
 
@@ -162,6 +163,8 @@ MikanTap also runs with no window, for a machine reached over ssh. It prints one
 build\app\Release\MikanTap.exe --headless --code <code> --sender <name> [--relay <url>] [--name <display name>] [--seconds <n>] [--force-relay]
 build\app\Release\MikanTap.exe --headless --code <code> --mode client [--client-port <n>] [--relay <url>] [--name <display name>] [--seconds <n>] [--force-relay]
 ```
+
+Either takes `--cpu-atlas`, which copies every picture to memory and builds the frame there, as MikanTap does by itself where the graphics card cannot.
 
 - `--mode client` sends the Mikan client that connects, where the default sends the Spout sender `--sender` names.
 - `--client-port` is where a Mikan client finds MikanTap. The default is 8080, the editor's own.

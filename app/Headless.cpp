@@ -53,6 +53,8 @@ void printStatusLine(const TapSessionSnapshot& snapshot)
 					? (snapshot.encoderDescription.empty() ? "not open" : snapshot.encoderDescription.c_str())
 					: snapshot.encoderError.c_str());
 	std::printf(" | picture %dx%d", snapshot.pictureWidth, snapshot.pictureHeight);
+	std::printf(" | atlas on the %s%s%s", snapshot.isAtlasOnGpu ? "graphics card" : "processor",
+				snapshot.gpuNote.empty() ? "" : ": ", snapshot.gpuNote.c_str());
 	std::printf(" | capture %s %dx%d", describeCaptureState(snapshot.capture.state), snapshot.capture.width,
 				snapshot.capture.height);
 
@@ -76,6 +78,7 @@ int runHeadless(const HeadlessOptions& options)
 	settings.displayName= options.displayName;
 	settings.senderName= options.senderName;
 	settings.forceRelay= options.forceRelay;
+	settings.useGpu= !options.useProcessorAtlas;
 
 	if (options.isClientMode)
 	{

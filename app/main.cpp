@@ -42,7 +42,8 @@ void printUsage()
 				"  --name <display name>  the name the editor shows, default the computer's name\n"
 				"  --seconds <n>          run length, default 0: until Ctrl+C\n"
 				"  --force-relay          take only a path through the relay's TURN servers\n"
-				"  --client-port <n>      where a Mikan client finds the stand-in, default the editor's 8080\n",
+				"  --client-port <n>      where a Mikan client finds the stand-in, default the editor's 8080\n"
+				"  --cpu-atlas            copy every picture to memory and build the frame there\n",
 				k_defaultRelayUrl);
 }
 
@@ -67,6 +68,12 @@ bool parseCommandLine(int argc, char** argv, CommandLine& commandLine)
 		if (name == "--force-relay")
 		{
 			commandLine.options.forceRelay= true;
+			continue;
+		}
+
+		if (name == "--cpu-atlas")
+		{
+			commandLine.options.useProcessorAtlas= true;
 			continue;
 		}
 

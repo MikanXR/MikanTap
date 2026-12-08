@@ -30,6 +30,8 @@ mikantap_add_test(test_rgba_test_picture mikantap_testpicture)
 
 if(WIN32)
 	mikantap_add_test(test_atlas mikantap_codec)
+	# Runs the atlas pass on a graphics card, or on Windows' software rasterizer where there is none
+	mikantap_add_test(test_gpu_atlas mikantap_codec)
 	# Runs Microsoft's software H.264 encoder and decoder, which Windows carries.
 	mikantap_add_test(test_tap_video mikantap_codec mikantap_testpicture)
 endif()

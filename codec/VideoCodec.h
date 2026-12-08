@@ -5,6 +5,9 @@
 #include <string>
 #include <vector>
 
+struct ID3D11Device;
+struct ID3D11Texture2D;
+
 // The encoder and decoder seams. Each implementation wraps one codec API.
 
 struct EncoderSettings
@@ -22,6 +25,9 @@ struct EncoderSettings
 	// Refresh the picture a strip at a time over this many frames, with no
 	// keyframe after the first. 0 uses keyframes. Not every encoder can.
 	int intraRefreshFrames= 0;
+	// The device the frames' textures are on, for an encoder that can take its
+	// frames as textures. Null for frames that only ever come from memory.
+	ID3D11Device* device= nullptr;
 };
 
 struct EncodedFrame
@@ -47,6 +53,22 @@ public:
 	// encoder that holds frames back delivers them on a later call.
 	virtual bool encode(const uint8_t* nv12, uint32_t frameIndex, std::vector<EncodedFrame>& finished,
 						std::string& error)= 0;
+
+	// True for an encoder that was opened with a device and can take a frame
+	// as an NV12 texture on it, with no copy through memory
+	virtual bool takesTextures() const { return false; }
+
+	// encode() for a frame that is an NV12 texture of the encoder's size on the
+	// device it was opened with. The texture is read before this returns.
+	virtual bool encodeTexture(ID3D11Texture2D* nv12, uint32_t frameIndex, std::vector<EncodedFrame>& finished,
+							   std::string& error)
+	{
+		(void)nv12;
+		(void)frameIndex;
+		(void)finished;
+		error= "this encoder does not take textures";
+		return false;
+	}
 
 	// The encoder's name and which optional controls it accepted.
 	virtual std::string describe() const= 0;

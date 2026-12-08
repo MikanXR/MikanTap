@@ -1,6 +1,7 @@
 #include "TapSession.h"
 
 #include "GeometryServer.h"
+#include "GpuAtlas.h"
 #include "RelaySignaling.h"
 #include "TapControl.h"
 #include "TapVideo.h"
@@ -22,6 +23,9 @@ constexpr uint16_t k_defaultStunPort= 3478;
 
 // How often the preview is copied out for the UI
 constexpr auto k_previewInterval= std::chrono::milliseconds(66);
+
+// The widest preview read back from the graphics card
+constexpr int k_previewWidth= 640;
 
 // How long a session waits before it tries again a lobby whose editor is
 // away. The relay takes 30 joins a minute from one address.
@@ -85,6 +89,24 @@ std::string describeClient(const ClientProxyStatus& client)
 TapSession::TapSession(const TapSessionSettings& settings)
 	: m_settings(settings)
 {
+	if (m_settings.useGpu)
+	{
+		std::string error;
+
+		m_gpu= GpuContext::create(GpuAdapter::hardware, error);
+
+		if (m_gpu)
+		{
+			m_previewPass= GpuAtlas::create(*m_gpu, error);
+		}
+
+		if (!m_previewPass)
+		{
+			m_gpu.reset();
+			m_gpuNote= error;
+		}
+	}
+
 	if (m_settings.mode == TapMode::mikanClient)
 	{
 		const auto send= [this](const std::string& message) { return sendToEditor(message); };
@@ -94,7 +116,7 @@ TapSession::TapSession(const TapSessionSettings& settings)
 	}
 	else
 	{
-		m_source= makeSpoutSenderSource(m_settings.senderName);
+		m_source= makeSource();
 	}
 
 	{
@@ -341,9 +363,37 @@ void TapSession::followClient()
 	if (!(target == m_sourceTarget))
 	{
 		m_sourceTarget= target;
-		m_source= target.isSet() ? makeClientSource(target) : nullptr;
+		m_source= target.isSet() ? makeSource() : nullptr;
 		m_frame= CapturedFrame();
 		m_hasPicture= false;
+	}
+}
+
+// The source for the mode, and for the client's target in mikanClient mode
+std::unique_ptr<CaptureSource> TapSession::makeSource() const
+{
+	if (m_settings.mode == TapMode::mikanClient)
+	{
+		return makeClientSource(m_sourceTarget, m_gpu.get());
+	}
+
+	return makeSpoutSenderSource(m_settings.senderName, m_gpu.get());
+}
+
+// From here the pictures go through memory. The source goes before the
+// device it captures on.
+void TapSession::leaveGpu(const std::string& reason)
+{
+	m_source.reset();
+	m_frame= CapturedFrame();
+	m_hasPicture= false;
+	m_previewPass.reset();
+	m_gpu.reset();
+	m_gpuNote= reason;
+
+	if (m_settings.mode != TapMode::mikanClient || m_sourceTarget.isSet())
+	{
+		m_source= makeSource();
 	}
 }
 
@@ -363,11 +413,18 @@ void TapSession::capturePicture()
 
 	if (!m_source || !m_source->capture(m_frame) || m_frame.width < 2 || m_frame.height < 2)
 	{
+		// A sender this session's device cannot open is read through memory.
+		if (m_gpu && m_source && m_source->isOutOfReach())
+		{
+			leaveGpu("the sender is on another graphics adapter");
+		}
+
 		// Nothing new: the last picture stands and is sent again.
 		return;
 	}
 
 	m_hasPicture= true;
+	m_isFrameNew= true;
 	m_pictureSerial++;
 
 	updatePreview();
@@ -377,6 +434,23 @@ void TapSession::submitPicture()
 {
 	if (m_linkState != LinkState::connected || !m_hasPicture)
 	{
+		return;
+	}
+
+	if (m_frame.colorTexture != nullptr && m_gpu)
+	{
+		const bool isClient= m_settings.mode == TapMode::mikanClient;
+		const GpuAtlasSources sources{m_frame.colorTexture, isClient ? m_frame.depthTexture : nullptr,
+									  isClient ? m_frame.shadowTexture : nullptr};
+		const bool isChanged= m_isFrameNew;
+
+		m_isFrameNew= false;
+
+		if (!m_sender->submitTextures(*m_gpu, sources, isClient ? k_clientFitWidth : 0, isChanged))
+		{
+			leaveGpu(m_sender->getStats().gpuError);
+		}
+
 		return;
 	}
 
@@ -432,6 +506,8 @@ void TapSession::updateSnapshot()
 	m_snapshot.encoderError= stats.encoderError;
 	m_snapshot.pictureWidth= stats.pictureWidth;
 	m_snapshot.pictureHeight= stats.pictureHeight;
+	m_snapshot.isAtlasOnGpu= m_gpu != nullptr;
+	m_snapshot.gpuNote= m_gpuNote;
 	m_snapshot.capture= m_source ? m_source->getStatus() : CaptureStatus();
 }
 
@@ -445,6 +521,28 @@ void TapSession::updatePreview()
 	}
 
 	m_lastPreviewTime= now;
+
+	if (m_frame.colorTexture != nullptr && m_previewPass)
+	{
+		// A small copy drawn on the card, so the whole picture is never read back
+		std::vector<uint8_t> pixels;
+		std::string error;
+		int width= 0;
+		int height= 0;
+
+		if (!m_previewPass->readPreview(m_frame.colorTexture, k_previewWidth, pixels, width, height, error))
+		{
+			return;
+		}
+
+		std::lock_guard<std::mutex> lock(m_snapshotMutex);
+
+		m_previewPixels= std::move(pixels);
+		m_previewWidth= width;
+		m_previewHeight= height;
+		m_previewSerial= m_pictureSerial;
+		return;
+	}
 
 	std::lock_guard<std::mutex> lock(m_snapshotMutex);
 
