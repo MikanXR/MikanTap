@@ -1,6 +1,6 @@
 # MikanTap
 
-MikanTap carries a picture with alpha from one machine to a MikanXR editor on another, as an H.264 video stream over a peer connection. The sending end is the tap and the receiving end is the editor, and the two find each other through a lobby on a relay.
+MikanTap carries a picture with alpha from one machine to a MikanXR editor on another, as an H.264 video stream over a peer connection. It can also carry a whole Mikan client: its color, depth and shadow as video, and its requests to the editor beside them. The sending end is the tap and the receiving end is the editor, and the two find each other through a lobby on a relay.
 
 This repository holds the libraries that do that, the MikanTap app that a person runs on the sending machine, their tests, and two tools for measuring and exercising them. It builds on Windows with Visual Studio 2022.
 
@@ -8,7 +8,7 @@ This repository holds the libraries that do that, the MikanTap app that a person
 
 - `transport/`: the link library, `mikantap_transport`. A `SenderLink` and a `ReceiverLink` over a relay lobby, carrying H.264 access units one way and messages both ways. Start with `TapLink.h` and `Signaling.h`.
 - `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link, or a client's color, depth and shadow, and the two atlas layouts they travel in.
-- `app/`: the MikanTap app. It reads a Spout2 sender and sends its pictures to an editor.
+- `app/`: the MikanTap app. It reads a Spout2 sender and sends its pictures to an editor, or stands in for the editor so that a Mikan client on the same machine can be sent.
 - `testpicture/`: the RGBA test picture that the tools send and the tests check.
 - `tests/`: the tests, one executable for each group, run by CTest.
 - `tools/taptest/`: measures a link between two machines, and the encoders with no network.
@@ -17,7 +17,7 @@ This repository holds the libraries that do that, the MikanTap app that a person
 - `tools/get_ice_servers.py`: writes a file of short-lived ICE servers for `taptest`.
 - `branding/generic/`: the icon the app builds with, a plain juice carton, as `icon.svg` and the `icon.ico` made from it.
 - `cmake/`: how the build finds libdatachannel and builds the parts of the Spout SDK it uses.
-- `thirdparty/`: Dear ImGui, the nlohmann JSON header and the font the app's window is drawn in. They are in git.
+- `thirdparty/`: Dear ImGui, the nlohmann JSON header, the cpp-httplib header and the font the app's window is drawn in. They are in git.
 - `deps/`: the downloaded dependencies. Not in git.
 - `tools/package.py`: assembles the release zip from a built tree.
 
@@ -120,11 +120,37 @@ The window has three panels:
 
 The Status panel says so plainly when the link is too slow to carry the picture.
 
-A panel docks wherever its tab is dragged, and a tab dragged out of the window becomes a window of its own, which is how the picture goes to another monitor. View, Reset layout puts every panel back. MikanTap keeps the layout in `%APPDATA%\MikanTap\imgui.ini`, and the relay, your name, the last sender and the last lobby code in `%APPDATA%\MikanTap\settings.json`.
+A panel docks wherever its tab is dragged, and a tab dragged out of the window becomes a window of its own, which is how the picture goes to another monitor. View, Reset layout puts every panel back. MikanTap keeps the layout in `%APPDATA%\MikanTap\imgui.ini`, and the relay, your name, the last sender, the last lobby code and what it last sent in `%APPDATA%\MikanTap\settings.json`.
 
 The window is drawn at the scale of the primary monitor. A panel pulled onto a monitor of another scale keeps that size.
 
-MikanTap sends pictures and nothing else. It asks nothing of the editor, so which camera or scene shows the picture is decided at the editor.
+Sending a Spout sender, MikanTap sends pictures and nothing else. It asks nothing of the editor, so which camera or scene shows the picture is decided at the editor.
+
+### Sending a Mikan client
+
+A Mikan client is an application that renders for a MikanXR camera: MikanStudio, or an engine with the Mikan plugin. Such a client looks for an editor on its own machine. Set **Send** to **A Mikan client** and MikanTap is what it finds: MikanTap listens where an editor would, on port 8080 of this machine alone, and passes what the client says to the editor at the other end and what the editor says back. The client needs no change and no setting.
+
+1. In the editor, add a Remote Client Texture Source and press Invite in its panel.
+2. In MikanTap, type the lobby code, set Send to A Mikan client, and press Connect.
+3. Accept the client in the editor when it asks.
+4. Start the Mikan client. It connects to MikanTap, the Status panel names it, and its pictures are sent.
+
+What crosses:
+
+- the client's color with its alpha, its depth and its shadow, as one video
+- its requests, and the editor's replies and events, as they are
+- the meshes of model stencils, which the client fetches from the editor over HTTP. MikanTap serves them on a port of this machine and gets each from the editor over the link.
+
+What to know:
+
+- MikanTap listens only while it is connected to the editor, so a client started early finds nothing until then and then connects by itself.
+- One client at a time. A second is turned away.
+- A MikanXR editor on the same machine holds port 8080, and MikanTap then says so and serves no client. `--client-port` gives it another port, for a client that can be told one.
+- The editor decides what a remote client may ask for. It may read the scene it renders into: stages, scenes, anchors, stencils, cameras and lights. It may change nothing.
+- The camera a remote client renders for should stand still. The client's picture arrives later than the camera's pose by the link's delay, so behind a moving camera it lags.
+- A client's picture wider than 1920 pixels is fitted to that width before it is sent. Depth and shadow are sent at half the picture's size.
+- Depth is carried to about one part in 3500 of the camera's range. A client's shadow is sent as a brightness, so a colored shadow arrives gray.
+- A client frame takes longer to pack and encode than a Spout sender's picture. On a slower encoder it is sent at less than 60 frames a second.
 
 The sender is read through a Direct3D 11 device that MikanTap opens for that alone, on whichever graphics card the sender is on.
 
@@ -134,7 +160,11 @@ MikanTap also runs with no window, for a machine reached over ssh. It prints one
 
 ```
 build\app\Release\MikanTap.exe --headless --code <code> --sender <name> [--relay <url>] [--name <display name>] [--seconds <n>] [--force-relay]
+build\app\Release\MikanTap.exe --headless --code <code> --mode client [--client-port <n>] [--relay <url>] [--name <display name>] [--seconds <n>] [--force-relay]
 ```
+
+- `--mode client` sends the Mikan client that connects, where the default sends the Spout sender `--sender` names.
+- `--client-port` is where a Mikan client finds MikanTap. The default is 8080, the editor's own.
 
 - `--relay` is the relay to meet the editor on. The default is `wss://relay.mikanxr.org`.
 - `--name` is the name the editor shows. The default is the computer's name.

@@ -12,6 +12,7 @@ A MikanTap release carries code and a font from others, each under its own licen
 - **Spout2** 2.007h by Lynn Jarvis, compiled into `MikanTap.exe` and `spoutpattern.exe`, is under the BSD 2-Clause license in `licenses/Spout2/LICENSE`.
 - **Dear ImGui** 1.92.9 by Omar Cornut, compiled into `MikanTap.exe`, is under the MIT license in `licenses/imgui/LICENSE.txt`.
 - **JSON for Modern C++** 3.11.3 by Niels Lohmann, compiled into `MikanTap.exe`, is under the MIT license in `licenses/nlohmann_json/LICENSE.MIT`.
+- **cpp-httplib** 0.70.0 by Yuji Hirose, compiled into `MikanTap.exe`, is under the MIT license in `licenses/cpp-httplib/LICENSE`.
 - **Mochiy Pop One** by the Mochiypop Project Authors, the font `MikanTap.exe` holds a copy of, is under the SIL Open Font License 1.1 in `licenses/MochiyPopOne/OFL.txt`.
 - **The NVIDIA Video Codec SDK header** `nvEncodeAPI.h`, compiled against by `MikanTap.exe`, is under the MIT license in `licenses/nvenc/LICENSE.txt`.
 - **The Microsoft Visual C++ runtime**, as `msvcp140.dll`, `vcruntime140.dll` and `vcruntime140_1.dll`, is redistributed under the Visual Studio license terms.

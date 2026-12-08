@@ -70,6 +70,7 @@ LICENSES = {
     "deps/Spout2-2.007h/LICENSE": "Spout2/LICENSE",
     "thirdparty/imgui/LICENSE.txt": "imgui/LICENSE.txt",
     "thirdparty/nlohmann_json/LICENSE.MIT": "nlohmann_json/LICENSE.MIT",
+    "thirdparty/cpp-httplib/LICENSE": "cpp-httplib/LICENSE",
     "thirdparty/fonts/MochiyPopOne/OFL.txt": "MochiyPopOne/OFL.txt",
 }
 

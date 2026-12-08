@@ -32,3 +32,11 @@ if(WIN32)
 	# Runs Microsoft's software H.264 encoder and decoder, which Windows carries.
 	mikantap_add_test(test_tap_video mikantap_codec mikantap_testpicture)
 endif()
+
+if(WIN32)
+	# The stand-in for the editor is the app's, built here with the app's JSON library
+	mikantap_add_test(test_client_proxy)
+	target_sources(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app/ClientProxy.cpp)
+	target_include_directories(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app)
+	target_include_directories(test_client_proxy SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/thirdparty/nlohmann_json)
+endif()

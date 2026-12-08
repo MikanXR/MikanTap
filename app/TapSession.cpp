@@ -1,6 +1,8 @@
 #include "TapSession.h"
 
+#include "GeometryServer.h"
 #include "RelaySignaling.h"
+#include "TapControl.h"
 #include "TapVideo.h"
 
 #include <windows.h>
@@ -49,10 +51,51 @@ const char* describeLink(const TapSessionSnapshot& snapshot)
 									   : describeLinkState(snapshot.linkState, snapshot.isAwaitingAccept);
 }
 
+std::string describeClient(const ClientProxyStatus& client)
+{
+	if (!client.listenError.empty())
+	{
+		return client.listenError;
+	}
+
+	if (!client.isListening)
+	{
+		return "not listening until the editor is connected";
+	}
+
+	if (!client.hasClient)
+	{
+		return "waiting for a Mikan client on port " + std::to_string(client.port);
+	}
+
+	if (client.clientId.empty())
+	{
+		return "a client has connected";
+	}
+
+	if (!client.target.isSet())
+	{
+		return client.clientId + " is connected and has no render target yet";
+	}
+
+	return client.clientId + " on camera " + std::to_string(client.target.cameraId) + ", "
+		   + std::to_string(client.publishes) + " published";
+}
+
 TapSession::TapSession(const TapSessionSettings& settings)
 	: m_settings(settings)
 {
-	m_capture= std::make_unique<SpoutCapture>(m_settings.senderName);
+	if (m_settings.mode == TapMode::mikanClient)
+	{
+		const auto send= [this](const std::string& message) { return sendToEditor(message); };
+
+		m_geometry= std::make_unique<GeometryServer>(send);
+		m_proxy= std::make_unique<ClientProxy>(m_settings.clientPort, m_geometry->getPort(), send);
+	}
+	else
+	{
+		m_source= makeSpoutSenderSource(m_settings.senderName);
+	}
 
 	{
 		std::lock_guard<std::mutex> lock(m_snapshotMutex);
@@ -67,6 +110,15 @@ TapSession::TapSession(const TapSessionSettings& settings)
 // gone before the new one starts, and so is whatever it had queued.
 void TapSession::openLink()
 {
+	// With the link goes the client's connection to the editor.
+	if (m_proxy)
+	{
+		m_proxy->setEditorPresent(false);
+		m_geometry->failPending();
+	}
+
+	std::lock_guard<std::mutex> senderLock(m_senderMutex);
+
 	m_sender.reset();
 
 	{
@@ -86,17 +138,30 @@ void TapSession::openLink()
 	senderSettings.link.forceRelay= m_settings.forceRelay;
 	senderSettings.link.displayName= m_settings.displayName;
 	senderSettings.fps= m_settings.fps;
+	senderSettings.layout= m_settings.mode == TapMode::mikanClient ? StreamLayout::client : StreamLayout::picture;
 
 	TapSender::Callbacks callbacks;
 
-	// The editor sends nothing this end acts on, so the message callback is left unset
 	callbacks.onStateChanged= [this](LinkState state) { queueLinkState(state); };
+
+	// To a Spout sender's session the editor sends nothing this end acts on.
+	if (m_settings.mode == TapMode::mikanClient)
+	{
+		callbacks.onMessage= [this](const std::string& message) { onEditorMessage(message); };
+	}
 
 	m_sender= TapSender::create(std::make_unique<RelaySignaling>(m_settings.relayUrl), m_settings.lobbyCode,
 								senderSettings, std::move(callbacks));
 }
 
-TapSession::~TapSession() { stop(); }
+TapSession::~TapSession()
+{
+	stop();
+
+	// Their threads send on the link, so they go before it does.
+	m_proxy.reset();
+	m_geometry.reset();
+}
 
 void TapSession::stop()
 {
@@ -105,6 +170,30 @@ void TapSession::stop()
 	if (m_worker.joinable())
 	{
 		m_worker.join();
+	}
+
+	if (m_proxy)
+	{
+		m_proxy->setEditorPresent(false);
+		m_geometry->failPending();
+	}
+}
+
+bool TapSession::sendToEditor(const std::string& message)
+{
+	std::lock_guard<std::mutex> lock(m_senderMutex);
+	return m_sender && m_sender->sendMessage(message);
+}
+
+void TapSession::onEditorMessage(const std::string& message)
+{
+	if (isControlMessage(message))
+	{
+		m_geometry->onControlMessage(message);
+	}
+	else
+	{
+		m_proxy->onEditorMessage(message);
 	}
 }
 
@@ -198,6 +287,17 @@ void TapSession::handleLinkStates()
 		{
 			m_isWaitingForEditor= false;
 		}
+
+		// A client is served only while there is an editor to pass it on to.
+		if (m_proxy && (state == LinkState::connected || state == LinkState::ended))
+		{
+			m_proxy->setEditorPresent(state == LinkState::connected);
+
+			if (state == LinkState::ended)
+			{
+				m_geometry->failPending();
+			}
+		}
 	}
 }
 
@@ -233,21 +333,40 @@ void TapSession::waitForEditor()
 	}
 }
 
+// A client's pictures are where it last said they are.
+void TapSession::followClient()
+{
+	const ClientTarget target= m_proxy->getStatus().target;
+
+	if (!(target == m_sourceTarget))
+	{
+		m_sourceTarget= target;
+		m_source= target.isSet() ? makeClientSource(target) : nullptr;
+		m_frame= CapturedFrame();
+		m_hasPicture= false;
+	}
+}
+
 void TapSession::capturePicture()
 {
-	std::vector<uint8_t> pixels;
-	int width= 0;
-	int height= 0;
+	if (m_proxy)
+	{
+		followClient();
 
-	if (!m_capture->capture(pixels, width, height) || width < 2 || height < 2)
+		// The three buffers of a frame are read once the client has published
+		// them, so they are of one frame.
+		if (m_proxy->takePublishes() == 0)
+		{
+			return;
+		}
+	}
+
+	if (!m_source || !m_source->capture(m_frame) || m_frame.width < 2 || m_frame.height < 2)
 	{
 		// Nothing new: the last picture stands and is sent again.
 		return;
 	}
 
-	m_picture= std::move(pixels);
-	m_pictureWidth= width;
-	m_pictureHeight= height;
 	m_hasPicture= true;
 	m_pictureSerial++;
 
@@ -261,20 +380,42 @@ void TapSession::submitPicture()
 		return;
 	}
 
-	RgbaPictureView view;
-	view.pixels= m_picture.data();
-	view.width= m_pictureWidth;
-	view.height= m_pictureHeight;
-	view.strideBytes= m_pictureWidth * 4;
+	const RgbaPictureView color{m_frame.color.data(), m_frame.width, m_frame.height, m_frame.width * 4};
 
-	m_sender->submitPicture(view);
+	if (m_settings.mode != TapMode::mikanClient)
+	{
+		m_sender->submitPicture(color);
+		return;
+	}
+
+	ClientPictureView frame;
+
+	frame.color= color;
+
+	if (!m_frame.depth.empty())
+	{
+		frame.depth=
+			RgbaPictureView{m_frame.depth.data(), m_frame.depthWidth, m_frame.depthHeight, m_frame.depthWidth * 4};
+	}
+
+	if (!m_frame.shadow.empty())
+	{
+		frame.shadow=
+			RgbaPictureView{m_frame.shadow.data(), m_frame.shadowWidth, m_frame.shadowHeight, m_frame.shadowWidth * 4};
+	}
+
+	m_sender->submitClientPicture(frame);
 }
 
 void TapSession::updateSnapshot()
 {
 	const TapSenderStats stats= m_sender->getStats();
+	const ClientProxyStatus client= m_proxy ? m_proxy->getStatus() : ClientProxyStatus();
 
 	std::lock_guard<std::mutex> lock(m_snapshotMutex);
+
+	m_snapshot.mode= m_settings.mode;
+	m_snapshot.client= client;
 
 	m_snapshot.linkState= m_linkState;
 	m_snapshot.isAwaitingAccept= stats.link.isAwaitingAccept;
@@ -291,7 +432,7 @@ void TapSession::updateSnapshot()
 	m_snapshot.encoderError= stats.encoderError;
 	m_snapshot.pictureWidth= stats.pictureWidth;
 	m_snapshot.pictureHeight= stats.pictureHeight;
-	m_snapshot.capture= m_capture->getStatus();
+	m_snapshot.capture= m_source ? m_source->getStatus() : CaptureStatus();
 }
 
 void TapSession::updatePreview()
@@ -307,9 +448,9 @@ void TapSession::updatePreview()
 
 	std::lock_guard<std::mutex> lock(m_snapshotMutex);
 
-	m_previewPixels= m_picture;
-	m_previewWidth= m_pictureWidth;
-	m_previewHeight= m_pictureHeight;
+	m_previewPixels= m_frame.color;
+	m_previewWidth= m_frame.width;
+	m_previewHeight= m_frame.height;
 	m_previewSerial= m_pictureSerial;
 }
 } // namespace mikantap::app

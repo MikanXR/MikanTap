@@ -13,13 +13,18 @@ struct HeadlessOptions
 	std::string lobbyCode;
 	std::string displayName;
 	std::string senderName;
+	// Stand in for the editor and send the Mikan client that connects, where
+	// the default sends the Spout sender named above
+	bool isClientMode= false;
+	// Where a Mikan client finds the stand-in. 0 is the editor's own port.
+	int clientPort= 0;
 	bool forceRelay= false;
 	// 0 runs until Ctrl+C
 	int seconds= 0;
 };
 
-// Connects to the editor and sends the sender's pictures. Returns 0 when the
-// link connected and stayed up.
+// Connects to the editor and sends the sender's pictures, or a Mikan client's.
+// Returns 0 when the link connected and stayed up.
 int runHeadless(const HeadlessOptions& options);
 
 // Only reads the sender, and prints the frame index the test picture's blocks

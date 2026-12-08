@@ -90,6 +90,13 @@ AppSettings loadAppSettings(const std::string& folder)
 		readString(document, "displayName", settings.displayName);
 		readString(document, "lastSender", settings.lastSender);
 		readString(document, "lastLobbyCode", settings.lastLobbyCode);
+
+		const auto isClientMode= document.find("isClientMode");
+
+		if (isClientMode != document.end() && isClientMode->is_boolean())
+		{
+			settings.isClientMode= isClientMode->get<bool>();
+		}
 	}
 
 	return settings;
@@ -108,6 +115,7 @@ void saveAppSettings(const std::string& folder, const AppSettings& settings)
 	document["displayName"]= settings.displayName;
 	document["lastSender"]= settings.lastSender;
 	document["lastLobbyCode"]= settings.lastLobbyCode;
+	document["isClientMode"]= settings.isClientMode;
 
 	std::ofstream file(makeSettingsPath(folder));
 	file << document.dump(1, '\t') << "\n";

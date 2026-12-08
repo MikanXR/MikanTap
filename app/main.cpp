@@ -31,6 +31,8 @@ void printUsage()
 				"MikanTap                       open the window\n"
 				"MikanTap --headless --code <code> --sender <name> [options]\n"
 				"                               send a Spout sender to an editor with no window\n"
+				"MikanTap --headless --code <code> --mode client [options]\n"
+				"                               stand in for the editor and send the Mikan client that connects\n"
 				"MikanTap --headless --capture-check --sender <name> --seconds <n>\n"
 				"                               only read the sender and print the test picture's frame index\n"
 				"MikanTap --version             print the version\n"
@@ -39,7 +41,8 @@ void printUsage()
 				"  --relay <url>          default %s\n"
 				"  --name <display name>  the name the editor shows, default the computer's name\n"
 				"  --seconds <n>          run length, default 0: until Ctrl+C\n"
-				"  --force-relay          take only a path through the relay's TURN servers\n",
+				"  --force-relay          take only a path through the relay's TURN servers\n"
+				"  --client-port <n>      where a Mikan client finds the stand-in, default the editor's 8080\n",
 				k_defaultRelayUrl);
 }
 
@@ -94,6 +97,19 @@ bool parseCommandLine(int argc, char** argv, CommandLine& commandLine)
 		{
 			commandLine.options.seconds= std::atoi(value);
 		}
+		else if (name == "--mode")
+		{
+			if (std::string(value) != "client" && std::string(value) != "spout")
+			{
+				return false;
+			}
+
+			commandLine.options.isClientMode= std::string(value) == "client";
+		}
+		else if (name == "--client-port")
+		{
+			commandLine.options.clientPort= std::atoi(value);
+		}
 		else
 		{
 			return false;
@@ -105,7 +121,18 @@ bool parseCommandLine(int argc, char** argv, CommandLine& commandLine)
 		return argc == 1;
 	}
 
-	if (commandLine.options.senderName.empty() || commandLine.options.seconds < 0)
+	if (commandLine.options.seconds < 0 || commandLine.options.clientPort < 0 || commandLine.options.clientPort > 65535)
+	{
+		return false;
+	}
+
+	// A client is found by its connecting, so client mode names no sender.
+	if (commandLine.options.isClientMode)
+	{
+		return !commandLine.isCaptureCheck && !commandLine.options.lobbyCode.empty();
+	}
+
+	if (commandLine.options.senderName.empty())
 	{
 		return false;
 	}

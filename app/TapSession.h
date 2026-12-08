@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CaptureSource.h"
+#include "ClientProxy.h"
 #include "SpoutCapture.h"
 #include "TapLink.h"
 
@@ -20,11 +22,16 @@ class TapSender;
 
 // One run of MikanTap: from joining the editor's lobby to closing the link.
 //
-// It owns the link to the editor (a TapSender over a RelaySignaling), the Spout
+// It owns the link to the editor (a TapSender over a RelaySignaling), the
 // capture, and one worker thread. The worker does all the work at the frame
-// rate: it captures and sends the picture. Pictures are all the editor is
-// sent. The TapSender's callbacks arrive on its own threads, so they only
-// queue what they were told for the worker.
+// rate: it captures and sends the picture. The TapSender's callbacks arrive
+// on its own threads, so they only queue what they were told for the worker.
+//
+// A session sends one of two things. A Spout sender's picture, and nothing
+// else. Or a Mikan client's color, depth and shadow: then the session also
+// stands in for the editor on this machine, passing the client's requests to
+// the editor and the editor's replies and events back, and serving the
+// client the files it fetches from the editor over HTTP.
 //
 // A lobby whose editor is away is tried again every few seconds, each time
 // with a link of its own, until the editor is there or the session is stopped.
@@ -34,12 +41,27 @@ class TapSender;
 
 namespace mikantap::app
 {
+class GeometryServer;
+
+enum class TapMode
+{
+	// One Spout sender's picture
+	spoutSender,
+	// A Mikan client on this machine, which connects to the session as it
+	// would to an editor
+	mikanClient,
+};
+
 struct TapSessionSettings
 {
+	TapMode mode= TapMode::spoutSender;
+	// Where a Mikan client finds the stand-in, in mikanClient mode
+	int clientPort= k_editorClientPort;
 	std::string relayUrl;
 	std::string lobbyCode;
 	// The name the editor shows for this end
 	std::string displayName;
+	// The Spout sender, in spoutSender mode
 	std::string senderName;
 	// Take only a path through the relay's TURN servers, for testing them
 	bool forceRelay= false;
@@ -74,9 +96,16 @@ struct TapSessionSnapshot
 	int pictureHeight= 0;
 
 	CaptureStatus capture;
+
+	TapMode mode= TapMode::spoutSender;
+	// The stand-in and its client, in mikanClient mode
+	ClientProxyStatus client;
 };
 
 const char* describeLinkState(LinkState state, bool isAwaitingAccept= false);
+// The stand-in and its client in a few words: why it is not listening, that
+// it waits for a client, or which client it serves and from which camera
+std::string describeClient(const ClientProxyStatus& client);
 // The link as the snapshot has it, a wait for the editor included
 const char* describeLink(const TapSessionSnapshot& snapshot);
 
@@ -107,6 +136,11 @@ private:
 	void runWorker();
 	void handleLinkStates();
 	void waitForEditor();
+	// Called from the stand-in's threads and the geometry server's
+	bool sendToEditor(const std::string& message);
+	// Called from the TapSender's threads
+	void onEditorMessage(const std::string& message);
+	void followClient();
 	void capturePicture();
 	void submitPicture();
 	void updateSnapshot();
@@ -120,15 +154,15 @@ private:
 	std::deque<LinkState> m_linkStates;
 
 	// The worker's own state
-	std::unique_ptr<SpoutCapture> m_capture;
+	// Null in mikanClient mode until the client has said where its pictures are
+	std::unique_ptr<CaptureSource> m_source;
+	ClientTarget m_sourceTarget;
 	LinkState m_linkState= LinkState::waiting;
 	bool m_hasConnected= false;
 	// The editor was away at the last try, and when the next try is due
 	bool m_isWaitingForEditor= false;
 	std::chrono::steady_clock::time_point m_nextTryTime;
-	std::vector<uint8_t> m_picture;
-	int m_pictureWidth= 0;
-	int m_pictureHeight= 0;
+	CapturedFrame m_frame;
 	bool m_hasPicture= false;
 	uint64_t m_pictureSerial= 0;
 	std::chrono::steady_clock::time_point m_lastPreviewTime;
@@ -144,6 +178,13 @@ private:
 	std::atomic<bool> m_isStopping{false};
 	std::thread m_worker;
 
+	// The stand-in for the editor and the files it serves, in mikanClient mode
+	std::unique_ptr<GeometryServer> m_geometry;
+	std::unique_ptr<ClientProxy> m_proxy;
+
+	// Held to replace the sender and to send on it from a thread other than
+	// the worker
+	std::mutex m_senderMutex;
 	// Declared last, so it is destroyed first: its callbacks use what is above.
 	std::unique_ptr<TapSender> m_sender;
 };
