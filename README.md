@@ -44,6 +44,8 @@ cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
 ```
 
+A Debug build links the release C++ runtime, because the prebuilt libdatachannel is a Release build and standard library types cross into it. Debug is still unoptimized and has its symbols. A project that takes this one in with `add_subdirectory` keeps its own runtime, and has to build with the release one to use the prebuilt package.
+
 A project that only wants the two libraries turns the tools, the app and the tests off. That build needs libdatachannel alone. Without `nvEncodeAPI.h` the NVIDIA encoder builds to a stub that reports itself missing.
 
 ```
