@@ -129,6 +129,15 @@ jobs:
             exit 1
           fi
           echo "$actual"
+          # No runner can be a Mikan client's other end, so the options are all it can say
+          # of client mode
+          help="$(./MikanTap.exe --help | tr -d '\r')"
+          for option in "--mode client" "--client-port" "--cpu-atlas"; do
+            if ! grep -qF -- "$option" <<< "$help"; then
+              echo "MikanTap.exe --help does not list $option"
+              exit 1
+            fi
+          done
           ./spoutpattern.exe --help
 
       # The draft job takes the zip from here, and a dry run stops here

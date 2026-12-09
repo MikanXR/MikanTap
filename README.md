@@ -223,4 +223,5 @@ MikanTap is under the license in `LICENSE`. The code it carries or compiles in f
 - `spoutpattern` and the app compile in source from the Spout SDK, which is under the BSD 2-Clause license in `deps/Spout2-2.007h/LICENSE`.
 - Dear ImGui 1.92.9, in `thirdparty/imgui`, is under the MIT license in `thirdparty/imgui/LICENSE.txt`. The copy holds its core and its Win32 and Direct3D 11 backends.
 - JSON for Modern C++ 3.11.3 by Niels Lohmann, in `thirdparty/nlohmann_json`, is under the MIT license in `thirdparty/nlohmann_json/LICENSE.MIT`.
+- cpp-httplib 0.70.0 by Yuji Hirose, in `thirdparty/cpp-httplib`, is under the MIT license in `thirdparty/cpp-httplib/LICENSE`. The app serves a Mikan client's model geometry with it.
 - Mochiy Pop One by the Mochiypop Project Authors, in `thirdparty/fonts/MochiyPopOne`, is under the SIL Open Font License 1.1 in `thirdparty/fonts/MochiyPopOne/OFL.txt`. The app's executable holds a copy of the font.
