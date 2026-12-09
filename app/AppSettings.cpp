@@ -2,9 +2,15 @@
 
 #include <nlohmann/json.hpp>
 
+#ifdef _WIN32
 #include <windows.h>
 
 #include <shlobj.h>
+#else
+#include <unistd.h>
+
+#include <cstdlib>
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -16,7 +22,8 @@ namespace
 {
 constexpr const char* k_settingsFileName= "settings.json";
 
-// The paths are UTF-8 in this program. Windows wants UTF-16.
+// The paths are UTF-8 in this program. Windows wants UTF-16, and Linux takes
+// them as they are.
 std::filesystem::path makeSettingsPath(const std::string& folder)
 {
 	return std::filesystem::path(std::u8string(folder.begin(), folder.end())) / k_settingsFileName;
@@ -33,6 +40,7 @@ void readString(const nlohmann::json& object, const char* name, std::string& out
 }
 } // namespace
 
+#ifdef _WIN32
 std::string getComputerName()
 {
 	char name[MAX_COMPUTERNAME_LENGTH + 1]= {};
@@ -41,18 +49,57 @@ std::string getComputerName()
 	return GetComputerNameA(name, &size) ? std::string(name) : std::string("MikanTap");
 }
 
-std::string getSettingsFolder()
+// %APPDATA%. Empty when there is no such folder.
+std::filesystem::path getConfigRoot()
 {
 	PWSTR appData= nullptr;
 
 	if (FAILED(SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)))
 	{
 		CoTaskMemFree(appData);
+		return std::filesystem::path();
+	}
+
+	const std::filesystem::path root(appData);
+
+	CoTaskMemFree(appData);
+	return root;
+}
+#else
+std::string getComputerName()
+{
+	char name[256]= {};
+
+	return gethostname(name, sizeof(name) - 1) == 0 && name[0] != 0 ? std::string(name) : std::string("MikanTap");
+}
+
+// $XDG_CONFIG_HOME, or ~/.config where that is not set. Empty when neither
+// can be told.
+std::filesystem::path getConfigRoot()
+{
+	const char* configHome= std::getenv("XDG_CONFIG_HOME");
+
+	if (configHome != nullptr && configHome[0] == '/')
+	{
+		return std::filesystem::path(configHome);
+	}
+
+	const char* home= std::getenv("HOME");
+
+	return home != nullptr && home[0] != 0 ? std::filesystem::path(home) / ".config" : std::filesystem::path();
+}
+#endif
+
+std::string getSettingsFolder()
+{
+	const std::filesystem::path root= getConfigRoot();
+
+	if (root.empty())
+	{
 		return std::string();
 	}
 
-	const std::filesystem::path folder= std::filesystem::path(appData) / "MikanTap";
-	CoTaskMemFree(appData);
+	const std::filesystem::path folder= root / "MikanTap";
 
 	std::error_code error;
 	std::filesystem::create_directories(folder, error);

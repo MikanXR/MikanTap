@@ -1,8 +1,8 @@
 name: Build and test
 
-# Builds the release configuration on Windows and runs the tests, which use no network
-# beyond the machine's own addresses, no graphics card and no window. A change that
-# touches only docs runs nothing.
+# Builds the release configuration on Windows and on Linux and runs the tests, which use
+# no network beyond the machine's own addresses, no graphics card and no window. A change
+# that touches only docs runs nothing.
 on:
   push:
     branches: [main]
@@ -72,3 +72,45 @@ jobs:
       - name: Run the tests
         shell: cmd
         run: ctest --test-dir build -C Release --output-on-failure
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The compiler's and CMake's own packages are on the runner already. These are the
+      # libraries the build links, and Mesa's software rasterizer, which the atlas pass
+      # is tested on where there is no graphics card.
+      - name: Install the system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build pkg-config libssl-dev \
+            libavcodec-dev libavutil-dev libpipewire-0.3-dev \
+            libgl-dev libegl-dev libopengl-dev libsdl2-dev \
+            libegl1 libegl-mesa0 libgl1-mesa-dri
+
+      # SetupDeps.sh pins the one header kept in deps, so its hash is the cache key.
+      - name: Cache dependencies
+        id: cache-deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps
+          key: deps-${{ runner.os }}-${{ hashFiles('SetupDeps.sh') }}
+
+      - name: Fetch dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: sh SetupDeps.sh
+
+      # libdatachannel is built from source at the tag cmake/LibDataChannel.cmake pins.
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      # The runner has no PipeWire daemon, no NVIDIA card and no VAAPI card: the tests of
+      # each say so and pass over it.
+      - name: Run the tests
+        run: ctest --test-dir build --output-on-failure

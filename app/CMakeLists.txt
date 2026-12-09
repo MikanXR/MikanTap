@@ -1,12 +1,88 @@
-# The MikanTap app: reads a Spout2 sender and sends its pictures to a MikanXR
-# editor.
+# The MikanTap app: reads a sender and sends its pictures to a MikanXR editor.
+# A sender is a Spout2 sender on Windows and a PipeWire video node on Linux.
 
 # The single-header JSON library, under thirdparty/. Its warnings are not this
 # project's to fix, so it is included as a system header.
 add_library(mikantap_nlohmann_json INTERFACE)
 target_include_directories(mikantap_nlohmann_json SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/thirdparty/nlohmann_json)
 
-if(NOT MIKANTAP_BUILD_APP OR NOT WIN32)
+if(NOT MIKANTAP_BUILD_APP)
+	return()
+endif()
+
+# cpp-httplib is one header, for the files a Mikan client fetches from the editor
+add_library(mikantap_httplib INTERFACE)
+target_include_directories(mikantap_httplib SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/thirdparty/cpp-httplib)
+
+# Dear ImGui, under thirdparty/. Built at its own warning level.
+set(MIKANTAP_IMGUI_DIR ${PROJECT_SOURCE_DIR}/thirdparty/imgui)
+# The font the window draws its text in, the one the MikanXR editor uses.
+set(MIKANTAP_UI_FONT "${PROJECT_SOURCE_DIR}/thirdparty/fonts/MochiyPopOne/MochiyPopOne-Regular.ttf")
+
+if(NOT WIN32)
+	if(NOT TARGET PkgConfig::MIKANTAP_PIPEWIRE)
+		message(WARNING "the MikanTap app is left out: libpipewire-0.3 was not found (libpipewire-0.3-dev has it)")
+		return()
+	endif()
+
+	# The window is drawn through SDL2 and OpenGL. Without SDL2 the app is built
+	# with no window, and runs with --headless.
+	find_package(SDL2 QUIET)
+
+	if(TARGET SDL2::SDL2)
+		enable_language(ASM)
+
+		add_library(mikantap_imgui STATIC
+			${MIKANTAP_IMGUI_DIR}/imgui.cpp
+			${MIKANTAP_IMGUI_DIR}/imgui_draw.cpp
+			${MIKANTAP_IMGUI_DIR}/imgui_tables.cpp
+			${MIKANTAP_IMGUI_DIR}/imgui_widgets.cpp
+			${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+			${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_sdl2.cpp
+		)
+
+		target_include_directories(mikantap_imgui SYSTEM PUBLIC ${MIKANTAP_IMGUI_DIR} ${MIKANTAP_IMGUI_DIR}/backends)
+		# The demo window is left out of the copy.
+		target_compile_definitions(mikantap_imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS)
+		target_link_libraries(mikantap_imgui PUBLIC SDL2::SDL2 ${CMAKE_DL_LIBS})
+
+		# The font is compiled into the executable, so it is not copied beside it.
+		set(MIKANTAP_WINDOW_SOURCES TapFont.S TapPanels.cpp TapTheme.cpp TapWindowSdl.cpp)
+		set_source_files_properties(TapFont.S PROPERTIES
+			COMPILE_DEFINITIONS "MIKANTAP_UI_FONT_PATH=\"${MIKANTAP_UI_FONT}\""
+			OBJECT_DEPENDS "${MIKANTAP_UI_FONT}")
+	else()
+		message(STATUS "MikanTap is built with no window: SDL2 was not found (libsdl2-dev has it)")
+		set(MIKANTAP_WINDOW_SOURCES)
+	endif()
+
+	add_executable(MikanTap
+		AppSettings.cpp
+		CaptureStatus.cpp
+		ClientProxy.cpp
+		GeometryServer.cpp
+		Headless.cpp
+		PipeWireCapture.cpp
+		PipeWireSource.cpp
+		TapSession.cpp
+		main.cpp
+		${MIKANTAP_WINDOW_SOURCES}
+	)
+
+	mikantap_set_warnings(MikanTap)
+	target_compile_definitions(MikanTap PRIVATE MIKANTAP_VERSION="${PROJECT_VERSION}")
+
+	if(TARGET mikantap_imgui)
+		target_compile_definitions(MikanTap PRIVATE MIKANTAP_HAS_WINDOW)
+		target_link_libraries(MikanTap PRIVATE mikantap_imgui)
+	endif()
+	target_link_libraries(MikanTap PRIVATE
+		mikantap_codec
+		mikantap_httplib
+		mikantap_nlohmann_json
+		mikantap_testpicture
+		PkgConfig::MIKANTAP_PIPEWIRE
+	)
 	return()
 endif()
 
@@ -17,10 +93,7 @@ if(NOT TARGET mikantap_spoutdx)
 	return()
 endif()
 
-# Dear ImGui with its Win32 and Direct3D 11 backends, under thirdparty/. Built
-# at its own warning level.
-set(MIKANTAP_IMGUI_DIR ${PROJECT_SOURCE_DIR}/thirdparty/imgui)
-
+# Dear ImGui with its Win32 and Direct3D 11 backends
 add_library(mikantap_imgui STATIC
 	${MIKANTAP_IMGUI_DIR}/imgui.cpp
 	${MIKANTAP_IMGUI_DIR}/imgui_draw.cpp
@@ -57,9 +130,6 @@ endif()
 
 message(STATUS "Branding: ${MIKANTAP_BRANDING_PATH}")
 
-# The font the window draws its text in, the one the MikanXR editor uses.
-set(MIKANTAP_UI_FONT "${PROJECT_SOURCE_DIR}/thirdparty/fonts/MochiyPopOne/MochiyPopOne-Regular.ttf")
-
 # The icon and the font are compiled into the executable through this resource
 # script, so neither is copied beside it. The script also carries the version
 # Explorer shows for the file.
@@ -69,26 +139,24 @@ configure_file(MikanTap.rc.in ${MIKANTAP_RESOURCES_RC} @ONLY)
 set_source_files_properties(${MIKANTAP_RESOURCES_RC} PROPERTIES
 	OBJECT_DEPENDS "${MIKANTAP_BRANDING_ICON};${MIKANTAP_UI_FONT}")
 
-# cpp-httplib is one header, for the files a Mikan client fetches from the editor
-add_library(mikantap_httplib INTERFACE)
-target_include_directories(mikantap_httplib SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/thirdparty/cpp-httplib)
-
 add_executable(MikanTap
 	AppSettings.cpp
 	CaptureSource.cpp
+	CaptureStatus.cpp
 	ClientProxy.cpp
 	GeometryServer.cpp
 	Headless.cpp
 	SpoutCapture.cpp
 	TapSession.cpp
+	TapPanels.cpp
 	TapTheme.cpp
-	TapWindow.cpp
+	TapWindowWin32.cpp
 	main.cpp
 	${MIKANTAP_RESOURCES_RC}
 )
 
 mikantap_set_warnings(MikanTap)
-target_compile_definitions(MikanTap PRIVATE MIKANTAP_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(MikanTap PRIVATE MIKANTAP_VERSION="${PROJECT_VERSION}" MIKANTAP_HAS_WINDOW)
 target_link_libraries(MikanTap PRIVATE
 	mikantap_codec
 	mikantap_httplib

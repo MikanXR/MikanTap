@@ -2,6 +2,7 @@
 #include "InMemorySignaling.h"
 #include "RgbaTestPicture.h"
 #include "TapVideo.h"
+#include "VideoCodec.h"
 
 #include <algorithm>
 #include <chrono>
@@ -237,7 +238,7 @@ void testPictures()
 	TapSenderSettings senderSettings;
 	senderSettings.link= linkSettings;
 	senderSettings.link.displayName= "tap";
-	senderSettings.encoderName= "mf-soft";
+	senderSettings.encoderName= k_softwareEncoderName;
 	senderSettings.fps= k_fps;
 
 	TapSender::Callbacks senderCallbacks;
@@ -460,7 +461,7 @@ void openPair(InMemorySignalingHub& hub, Receiver& receiver, Sender& sender, Str
 
 	TapSenderSettings senderSettings;
 	senderSettings.link= linkSettings;
-	senderSettings.encoderName= "mf-soft";
+	senderSettings.encoderName= k_softwareEncoderName;
 	senderSettings.fps= k_fps;
 	senderSettings.layout= senderLayout;
 

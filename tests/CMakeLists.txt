@@ -29,18 +29,31 @@ mikantap_add_test(test_loopback)
 mikantap_add_test(test_tap_control)
 mikantap_add_test(test_rgba_test_picture mikantap_testpicture)
 
-if(WIN32)
-	mikantap_add_test(test_atlas mikantap_codec)
-	# Runs the atlas pass on a graphics card, or on Windows' software rasterizer where there is none
-	mikantap_add_test(test_gpu_atlas mikantap_codec)
-	# Runs Microsoft's software H.264 encoder and decoder, which Windows carries.
-	mikantap_add_test(test_tap_video mikantap_codec mikantap_testpicture)
-endif()
+mikantap_add_test(test_atlas mikantap_codec)
+# Runs the software H.264 encoder and decoder: Microsoft's, which Windows
+# carries, or libavcodec's.
+mikantap_add_test(test_tap_video mikantap_codec mikantap_testpicture)
+# Runs every encoder the platform names that this machine has, through the decoder
+mikantap_add_test(test_encoders mikantap_codec)
 
-if(WIN32)
-	# The stand-in for the editor is the app's, built here with the app's JSON library
-	mikantap_add_test(test_client_proxy)
-	target_sources(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app/ClientProxy.cpp)
-	target_include_directories(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app)
-	target_include_directories(test_client_proxy SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/thirdparty/nlohmann_json)
+# Runs the atlas pass on a graphics card, or on a software rasterizer where there is none
+mikantap_add_test(test_gpu_atlas mikantap_codec)
+
+# The stand-in for the editor is the app's, built here with the app's JSON library
+mikantap_add_test(test_client_proxy)
+target_sources(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app/ClientProxy.cpp)
+target_include_directories(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app)
+target_include_directories(test_client_proxy SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/thirdparty/nlohmann_json)
+
+if(TARGET mikantap_patternsender)
+	# The capture of PipeWire video nodes is the app's, tested against nodes the
+	# test publishes itself. Passed over where no PipeWire daemon runs.
+	mikantap_add_test(test_pipewire_capture
+		mikantap_codec mikantap_testpicture mikantap_patternsender PkgConfig::MIKANTAP_PIPEWIRE)
+	target_sources(test_pipewire_capture PRIVATE
+		${PROJECT_SOURCE_DIR}/app/CaptureStatus.cpp
+		${PROJECT_SOURCE_DIR}/app/PipeWireCapture.cpp
+		${PROJECT_SOURCE_DIR}/app/PipeWireSource.cpp
+	)
+	target_include_directories(test_pipewire_capture PRIVATE ${PROJECT_SOURCE_DIR}/app)
 endif()

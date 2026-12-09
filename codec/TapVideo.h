@@ -134,9 +134,10 @@ struct TapSenderSettings
 {
 	// streamFormat is set by the sender and need not be filled in
 	LinkSettings link;
-	// auto, or an encoder by name: nvenc, mf-nvidia, mf-amd, mf-intel, mf-soft.
-	// auto takes NVIDIA's own encoder where there is an NVIDIA card, else a
-	// hardware encoder through Media Foundation, else the software one.
+	// auto, or an encoder by name: nvenc, mf-nvidia, mf-amd, mf-intel, mf-soft
+	// on Windows and nvenc, vaapi, soft on Linux. auto takes NVIDIA's own
+	// encoder where there is an NVIDIA card, else another card's hardware
+	// encoder, else the software one.
 	std::string encoderName= "auto";
 	int fps= 60;
 	// What this sender's pictures hold. The editor's end must name the same.
@@ -208,6 +209,11 @@ public:
 	// as for submitClientPicture, and is left out of a picture sender's stream.
 	virtual bool submitTextures(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
 								int64_t publishedIndex= -1)= 0;
+
+	// Lets go of everything the sender made on the GpuContext it was last
+	// given, an encoder that reads the atlas there included. Call it before
+	// that context is destroyed while the sender lives on.
+	virtual void releaseGpu()= 0;
 
 	// False unless the link is connected
 	virtual bool sendMessage(const std::string& message)= 0;

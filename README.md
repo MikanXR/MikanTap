@@ -2,18 +2,19 @@
 
 MikanTap carries a picture with alpha from one machine to a MikanXR editor on another, as an H.264 video stream over a peer connection. It can also carry a whole Mikan client: its color, depth and shadow as video, and its requests to the editor beside them. The sending end is the tap and the receiving end is the editor, and the two find each other through a lobby on a relay.
 
-This repository holds the libraries that do that, the MikanTap app that a person runs on the sending machine, their tests, and two tools for measuring and exercising them. It builds on Windows with Visual Studio 2022.
+This repository holds the libraries that do that, the MikanTap app that a person runs on the sending machine, their tests, and two tools for measuring and exercising them. It builds on Windows with Visual Studio 2022, and on Linux with GCC. Most of this page is written for Windows, and [Linux](#linux) says what differs there.
 
 ## Layout
 
 - `transport/`: the link library, `mikantap_transport`. A `SenderLink` and a `ReceiverLink` over a relay lobby, carrying H.264 access units one way and messages both ways. Start with `TapLink.h` and `Signaling.h`.
-- `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link, or a client's color, depth and shadow, and the two atlas layouts they travel in. `GpuAtlas.h` builds either atlas on the graphics card from textures, to the same bytes `Atlas.cpp` builds in memory.
-- `app/`: the MikanTap app. It reads a Spout2 sender and sends its pictures to an editor, or stands in for the editor so that a Mikan client on the same machine can be sent.
+- `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link, or a client's color, depth and shadow, and the two atlas layouts they travel in. `GpuAtlas.h` builds either atlas on the graphics card from textures, to the same bytes `Atlas.cpp` builds in memory, with Direct3D 11 on Windows and OpenGL on Linux.
+- `app/`: the MikanTap app. It reads a sender, which is a Spout2 sender on Windows and a PipeWire video node on Linux, and sends its pictures to an editor, or stands in for the editor so that a Mikan client on the same machine can be sent.
 - `testpicture/`: the RGBA test picture that the tools send and the tests check.
 - `tests/`: the tests, one executable for each group, run by CTest.
 - `tools/taptest/`: measures a link between two machines, and the encoders with no network.
-- `tools/spoutpattern/`: publishes a Spout sender that carries the test picture.
-- `tools/clientbench/`: keeps a Mikan client's color, depth and shadow senders on disk, and measures depth through candidate atlas layouts, an encoder and the decoder.
+- `tools/spoutpattern/`: publishes a Spout sender that carries the test picture. Windows only.
+- `tools/pwpattern/`: publishes a PipeWire video node that carries the test picture, or the three nodes of a Mikan client. Linux only.
+- `tools/clientbench/`: keeps a Mikan client's color, depth and shadow senders on disk, and measures depth through candidate atlas layouts, an encoder and the decoder. Windows only.
 - `tools/get_ice_servers.py`: writes a file of short-lived ICE servers for `taptest`.
 - `branding/generic/`: the icon the app builds with, a plain juice carton, as `icon.svg` and the `icon.ico` made from it.
 - `cmake/`: how the build finds libdatachannel and builds the parts of the Spout SDK it uses.
@@ -65,13 +66,76 @@ The app's icon is compiled into `MikanTap.exe` from `icon.ico` in a branding fol
 
 `branding/official` is a checkout of the private `MikanXR/MikanBranding` repository, and git ignores it. The MikanTap icon there is trademark art and is not part of this repository, so a clone without access builds with the generic icon.
 
+## Linux
+
+MikanTap builds on Linux with GCC and CMake. A Linux tap speaks the same wire as a Windows one, so it sends to an editor on Windows with no change at the editor. There is no Linux release yet, so it is built from source, and the editor's end of the link is still Windows only.
+
+### Packages and build
+
+These are the packages on Ubuntu 24.04 and Linux Mint 22:
+
+```
+sudo apt install build-essential cmake ninja-build pkg-config git curl libssl-dev libavcodec-dev libavutil-dev libpipewire-0.3-dev libgl-dev libegl-dev libopengl-dev libsdl2-dev
+```
+
+```
+sh SetupDeps.sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+- `SetupDeps.sh` downloads one file, `nvEncodeAPI.h` from nv-codec-headers n13.0.19.0, into `deps/nvenc`. Without it the NVIDIA encoder builds to a stub.
+- There is no prebuilt libdatachannel for Linux. CMake fetches the v0.25.0 source with git when it configures and builds it into the programs, so no library is copied beside them.
+- The H.264 encoders and the decoder come from the system's libavcodec, which is FFmpeg under the LGPL. MikanTap links it and does not carry it.
+- Without `libsdl2-dev` the app is built with no window and runs with `--headless`. Without `libpipewire-0.3-dev` the app, `pwpattern` and the capture test are left out, and the libraries still build.
+- A test whose hardware or service the machine lacks says so and passes: the NVIDIA and VAAPI encoders, and the capture test where no PipeWire daemon answers. The atlas pass is tested on every graphics card the machine has and on Mesa's software rasterizer.
+
+### What differs from Windows
+
+- **The sender is a PipeWire video node.** `MikanTap --list-senders` prints the nodes running now, and `--sender` takes a node's name. A node is read as RGBA or BGRA of 8 bits. `--mode picture` is the neutral name for sending one sender, and `--mode spout` still means the same.
+- **A Mikan client** on Linux publishes its color, depth and shadow as three PipeWire nodes, and MikanTap reads those where it reads three Spout senders on Windows. Each buffer carries the frame index it was published under, so the three that are sent together are the three the client published together. A client that publishes 16 bit float color is not read.
+- **The encoders** are `nvenc`, NVIDIA's own interface as on Windows, `vaapi`, which is `h264_vaapi` through libavcodec for AMD and Intel cards, and `soft`, which is x264 through libavcodec. MikanTap picks the first of those the machine has a card for. `taptest --encoder` takes the same three names.
+- **The frame is built on the graphics card** as on Windows, through an OpenGL context that has no window. A sender's buffer that arrives as a DMA-BUF is read on the card, and one that arrives as plain memory is loaded into a texture. The NVIDIA encoder reads the frame as a texture. The VAAPI encoder gets it copied into its surface on the card. Where a driver refuses any of that, MikanTap goes through memory and the status line says which path is live. `--cpu-atlas` picks the path through memory.
+- **The window** is drawn with SDL2 and OpenGL under X11, which includes XWayland. It is drawn at a scale of 1 unless `MIKANTAP_SCALE` gives another, such as `MIKANTAP_SCALE=1.5`. It has no icon yet.
+- **The settings** are in `$XDG_CONFIG_HOME/MikanTap`, or `~/.config/MikanTap` where that is not set.
+- `spoutpattern`, `clientbench`, `tools/package.py` and the release workflow are for Windows.
+
+### pwpattern
+
+`pwpattern` is the Linux counterpart of `spoutpattern`. It publishes the same test picture as a PipeWire video node:
+
+```
+build/tools/pwpattern/pwpattern --name MikanTapPattern --size 1280x720 --fps 60
+build/app/MikanTap --headless --capture-check --sender MikanTapPattern --seconds 5
+```
+
+`--bgra` publishes the bytes of a pixel as blue, green, red, alpha. `--client` publishes `<name>_color`, `<name>_depth` and `<name>_shadow` as a Mikan client does, with depth and shadow at half size.
+
+### What has been run on Linux
+
+All of it was on one laptop: Linux Mint 22.3, an NVIDIA GTX 1060 on driver 580 and an Intel HD 630, with the editor on a Windows PC and the public relay between them.
+
+- The tests pass there, 15 of 15, with the atlas pass checked on the GTX 1060 and on Mesa's software rasterizer.
+- One sender's picture and a Mikan client were both sent to the editor, headless, with the frame built in memory and with it built on the card. A client's frames arrived as DMA-BUFs and were read on the card.
+- The NVIDIA encoder ran with frames from memory and with frames as textures. The VAAPI encoder ran on the Intel card in the encoder test only, at constant quality, which is the one rate mode that card's driver offers.
+- The window sent one sender's picture, disconnected, connected again and closed.
+
+Not run anywhere yet:
+
+- anything on an AMD card, and anything on SteamOS. `docs/steam-machine.md` is the list of steps for that.
+- the VAAPI encoder at a bitrate, its change of bitrate while it runs, and a whole session through it
+- a DMA-BUF read on a Mesa driver
+- the Linux job of the build workflow
+- the window on a display that is not X11, and a Mikan client sent from the window
+
 ## Tests
 
 ```
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The tests use no network beyond the machine's own addresses. `test_tap_video` runs the Microsoft software H.264 encoder and decoder, which Windows 10 and 11 carry.
+The tests use no network beyond the machine's own addresses. `test_tap_video` runs the Microsoft software H.264 encoder and decoder, which Windows 10 and 11 carry. On Linux it runs x264 and FFmpeg's decoder through libavcodec.
 
 ## Releasing
 
@@ -226,7 +290,8 @@ build\tools\spoutpattern\Release\spoutpattern.exe --verify --name MikanTapPatter
 MikanTap is under the license in `LICENSE`. The code it carries or compiles in from others is under its own license. `NOTICE.md` is the list a release ships, with libdatachannel and the libraries inside its DLL.
 
 - `spoutpattern` and the app compile in source from the Spout SDK, which is under the BSD 2-Clause license in `deps/Spout2-2.007h/LICENSE`.
-- Dear ImGui 1.92.9, in `thirdparty/imgui`, is under the MIT license in `thirdparty/imgui/LICENSE.txt`. The copy holds its core and its Win32 and Direct3D 11 backends.
+- Dear ImGui 1.92.9, in `thirdparty/imgui`, is under the MIT license in `thirdparty/imgui/LICENSE.txt`. The copy holds its core, its Win32 and Direct3D 11 backends for Windows, and its SDL2 and OpenGL 3 backends for Linux.
 - JSON for Modern C++ 3.11.3 by Niels Lohmann, in `thirdparty/nlohmann_json`, is under the MIT license in `thirdparty/nlohmann_json/LICENSE.MIT`.
 - cpp-httplib 0.70.0 by Yuji Hirose, in `thirdparty/cpp-httplib`, is under the MIT license in `thirdparty/cpp-httplib/LICENSE`. The app serves a Mikan client's model geometry with it.
 - Mochiy Pop One by the Mochiypop Project Authors, in `thirdparty/fonts/MochiyPopOne`, is under the SIL Open Font License 1.1 in `thirdparty/fonts/MochiyPopOne/OFL.txt`. The app's executable holds a copy of the font.
+- A Linux build links libraries of the system and carries none of them: FFmpeg's libavcodec and libavutil under the LGPL 2.1 or later, PipeWire under the MIT license, SDL2 under the zlib license, and the system's OpenGL and EGL libraries. It builds libdatachannel v0.25.0 from source into the programs, under the Mozilla Public License 2.0, with the libjuice, libSRTP and usrsctp that come with that source, and links the system's OpenSSL.

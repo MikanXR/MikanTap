@@ -5,8 +5,15 @@
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #include <exception>
 #include <stdexcept>
@@ -37,6 +44,35 @@ std::string getString(const Json& object, const char* key)
 	return found != object.end() && found->is_string() ? found->get<std::string>() : std::string();
 }
 
+#ifndef _WIN32
+// Whether something on this machine already listens on the port, asked by
+// trying to take it. The address is asked for as reusable, which a port with a
+// listener on it never is, so that connections of a server just closed, which
+// the system holds on to for a minute, do not count.
+bool isPortTaken(int port)
+{
+	const int probe= socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+
+	if (probe < 0)
+	{
+		return false;
+	}
+
+	const int isReusable= 1;
+	sockaddr_in address= {};
+
+	setsockopt(probe, SOL_SOCKET, SO_REUSEADDR, &isReusable, sizeof(isReusable));
+
+	address.sin_family= AF_INET;
+	address.sin_port= htons(uint16_t(port));
+	inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+
+	const bool isTaken= bind(probe, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0;
+
+	close(probe);
+	return isTaken;
+}
+#else
 // Whether something on this machine already listens on the port. The
 // websocket server binds in a way that Windows lets two programs share, so
 // it would open beside an editor and take some of its clients. This asks for
@@ -64,6 +100,7 @@ bool isPortTaken(int port)
 	closesocket(probe);
 	return isTaken;
 }
+#endif
 
 const Json& getObject(const Json& object, const char* key)
 {
