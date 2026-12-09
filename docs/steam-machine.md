@@ -208,6 +208,6 @@ The setting is for the whole machine. The card draws more power at it, and a res
 echo auto | sudo tee /sys/class/drm/card0/device/power_dpm_force_performance_level
 ```
 
-Not explained: at `auto` the tap's encode takes 21.8 ms where the bench takes 12.6 ms for a frame of the same size at the same clocks. The card's video power profile, in `pp_power_profile_mode`, may raise the clocks at a lower cost than `high`. It was not tried.
+Not explained: at `auto` the tap's encode takes 21.8 ms where the bench takes 12.6 ms for a frame of the same size at the same clocks. The card's video power profile, number 3 in `pp_power_profile_mode`, does not help. With it set and the level at `auto` the encoder clocks stay at 769 and 513 MHz, the client's frame encodes in 21.8 ms and the bench in 12.5 ms, as with the default profile.
 
 The client was not built on the Steam Machine. `MikanClientTestCPP` and the ten libraries it loads were copied from a Linux Mint 22.3 build, which runs in the Ubuntu 24.04 container as it is.
