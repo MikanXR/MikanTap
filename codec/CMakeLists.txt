@@ -6,6 +6,7 @@
 # OpenGL.
 add_library(mikantap_codec STATIC
 	Atlas.cpp
+	CardClock.cpp
 	NvencEncoder.cpp
 	TapReceiver.cpp
 	TapSender.cpp

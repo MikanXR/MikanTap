@@ -74,6 +74,11 @@ public:
 
 	// The encoder's name and which optional controls it accepted.
 	virtual std::string describe() const= 0;
+
+	// What a person should know about how the encoder runs now, which may
+	// change while it is open. Empty when there is nothing to say. Called on
+	// the thread that encodes.
+	virtual std::string describeRunning() const { return {}; }
 };
 
 // name is one of mf-soft, mf-nvidia, mf-amd, mf-intel, nvenc on Windows, and one

@@ -133,7 +133,7 @@ Keep the two CSV files and a status line from each run. Each row of a CSV is one
 - **`frames as textures read back`.** The driver refused to hand its surface out as a DMA-BUF that can be drawn into, or refused the write. The tap still works, with one copy of the frame through memory, and the bench numbers say what that costs.
 - **The client's frames do not arrive on the card.** The tap asks the client for DMA-BUFs with the formats and modifiers its own card lists, and falls back to plain memory when an import fails. The status line says which. On Mesa it is not yet known which of the two happens.
 - **No PipeWire from inside the container.** `can't load config client.conf` means the `pipewire` package is not installed in the container. Anything else is new, and worth reporting as it is printed.
-- **The encoder is slow.** An AMD card runs its encoder at low clocks unless it is told otherwise, and a client's frame then takes about 20 ms to encode. "The card's performance level" below has the setting and what it costs.
+- **The encoder is slow.** An AMD card runs its encoder at low clocks unless it is told otherwise, and a client's frame then takes about 20 ms to encode. The tap says so after the encoder's name, in the status line and in the window: `the card holds its clock low at 769 of 2934 MHz`. "The card's performance level" below has the setting and what it costs.
 - **The window.** `build/app/MikanTap` with no arguments opens it. It needs an X11 display, which the desktop mode has. It is not part of the measurement.
 
 ## What the first run found

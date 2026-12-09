@@ -367,7 +367,10 @@ public:
 							  m_settings.layout == StreamLayout::client ? &framePublishedIndex : nullptr);
 		}
 
+		std::string encoderNote= m_encoder->describeRunning();
+
 		std::lock_guard<std::mutex> lock(m_statsMutex);
+		m_encoderNote= std::move(encoderNote);
 		m_encodeMs= m_encodeMs == 0.0 ? encodeMs : m_encodeMs + (encodeMs - m_encodeMs) * k_timingBlend;
 		m_framesEncoded++;
 		m_lastFrameIndex= frameIndex;
@@ -383,6 +386,12 @@ public:
 
 		std::lock_guard<std::mutex> lock(m_statsMutex);
 		stats.encoderDescription= m_encoderDescription;
+
+		if (!stats.encoderDescription.empty() && !m_encoderNote.empty())
+		{
+			stats.encoderDescription+= ", " + m_encoderNote;
+		}
+
 		stats.encoderError= m_encoderError;
 		stats.encodeMs= m_encodeMs;
 		stats.framesEncoded= m_framesEncoded;
@@ -902,6 +911,8 @@ private:
 
 	mutable std::mutex m_statsMutex;
 	std::string m_encoderDescription;
+	// What the encoder said of how it ran at the last frame
+	std::string m_encoderNote;
 	std::string m_encoderError;
 	double m_encodeMs= 0.0;
 	uint64_t m_framesEncoded= 0;

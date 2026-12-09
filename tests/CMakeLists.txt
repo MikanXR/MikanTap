@@ -30,6 +30,7 @@ mikantap_add_test(test_tap_control)
 mikantap_add_test(test_rgba_test_picture mikantap_testpicture)
 
 mikantap_add_test(test_atlas mikantap_codec)
+mikantap_add_test(test_card_clock mikantap_codec)
 # Runs the software H.264 encoder and decoder: Microsoft's, which Windows
 # carries, or libavcodec's.
 mikantap_add_test(test_tap_video mikantap_codec mikantap_testpicture)

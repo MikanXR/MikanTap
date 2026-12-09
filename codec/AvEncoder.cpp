@@ -1,4 +1,5 @@
 #include "AvCommon.h"
+#include "CardClock.h"
 #include "GlCommon.h"
 #include "GpuAtlas.h"
 #include "Profiler.h"
@@ -9,6 +10,7 @@ extern "C"
 #include <libavutil/hwcontext_drm.h>
 }
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 
@@ -293,7 +295,13 @@ public:
 		return text;
 	}
 
+	std::string describeRunning() const override { return m_clockNote; }
+
 private:
+	// How often the card's clock is read. A read asks the card, which is not
+	// free, and the clock does not move often.
+	static constexpr std::chrono::seconds k_clockReadInterval{2};
+
 	// A surface of the encoder's as the caller's OpenGL context draws into it:
 	// its luma plane and its chroma plane, each a texture behind a framebuffer
 	struct Surface
@@ -354,7 +362,30 @@ private:
 			return false;
 		}
 
+		readClock();
 		return receive(finished, error);
+	}
+
+	// Right after a frame, when the encoder is running and its clock is the one
+	// it encodes at
+	void readClock()
+	{
+		if (m_clockPath.empty())
+		{
+			return;
+		}
+
+		const auto now= std::chrono::steady_clock::now();
+
+		if (now < m_nextClockRead)
+		{
+			return;
+		}
+
+		MIKANTAP_ZONE("read the card's clock");
+
+		m_nextClockRead= now + k_clockReadInterval;
+		m_clockNote= describeVideoClock(m_clockPath);
 	}
 
 	// With the context held. The framebuffer the caller's texture is read through.
@@ -747,6 +778,7 @@ private:
 				if (openVaapiOn(codec, node, isLowPower, kbps, nodeError))
 				{
 					m_node= node;
+					m_clockPath= getVideoClockPath(node);
 					m_kbps= kbps;
 					m_wantedKbps= 0;
 					m_name= "VAAPI on " + node + (isLowPower ? " (low power)" : "");
@@ -905,6 +937,12 @@ private:
 	FrameIndexQueue m_frameIndices;
 	// The card the VAAPI encoder opened on, which a reopen goes back to
 	std::string m_node;
+	// The file that lists the levels of that card's video clock. Only an AMD
+	// card has one.
+	std::string m_clockPath;
+	std::chrono::steady_clock::time_point m_nextClockRead;
+	// What describeRunning says
+	std::string m_clockNote;
 	int m_kbps= 0;
 	// A rate asked for that the open encoder does not have. 0 is none.
 	int m_wantedKbps= 0;

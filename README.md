@@ -138,7 +138,7 @@ A Mikan client's 1920x1440 picture travels in a 1920x2160 frame. These are the m
 | AMD Navi 33, VAAPI encoder | 22.5 ms, of which encoding 19.7 | 43.6 ms, of which encoding 23.7 |
 | AMD Navi 33, VAAPI encoder, card held at its high performance level | 7.2 ms, of which encoding 6.3 | not measured |
 
-On the AMD card as it comes, the frame takes longer than the 16.7 ms a 60 a second client allows. The time is the card's own: the tap waits on the encode job, and the driver runs the encoder at its lowest clocks under this load. The copy of the frame into the encoder's surface is 1.1 ms of it. With the card held at its high performance level the same frame encodes in 6.3 ms. That is a setting of the whole machine that needs root, and `docs/steam-machine.md` has it.
+On the AMD card as it comes, the frame takes longer than the 16.7 ms a 60 a second client allows. The time is the card's own: the tap waits on the encode job, and the driver runs the encoder at its lowest clocks under this load. The copy of the frame into the encoder's surface is 1.1 ms of it. With the card held at its high performance level the same frame encodes in 6.3 ms. That is a setting of the whole machine that needs root, and `docs/steam-machine.md` has it. The tap cannot change it. It reads the card's video clock every 2 seconds while it encodes and says when the clock is under half of the highest the card lists, after the encoder's name: `the card holds its clock low at 769 of 2934 MHz`.
 
 Only on the laptop:
 
