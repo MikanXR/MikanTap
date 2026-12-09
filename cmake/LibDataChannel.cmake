@@ -32,7 +32,16 @@ if(WIN32)
 		list(GET _ldc_config_dirs 0 LibDataChannel_DIR)
 	endif()
 
-	# The package ships a Release build only.
+	# The package ships a Release build only. Its DLL takes and returns standard
+	# library types, which the debug C++ runtime lays out another way: a Debug
+	# build against it reads an address as empty and fails where the two meet.
+	# So every configuration uses the release runtime, and Debug stays unoptimized
+	# with its symbols. A project that takes this one in chooses its own runtime.
+	if(PROJECT_IS_TOP_LEVEL)
+		set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+	endif()
+
+	# The package ships no other configuration.
 	set(CMAKE_MAP_IMPORTED_CONFIG_DEBUG Release)
 	set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release)
 	set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL Release)
