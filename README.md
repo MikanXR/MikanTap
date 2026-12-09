@@ -114,20 +114,40 @@ build/app/MikanTap --headless --capture-check --sender MikanTapPattern --seconds
 
 ### What has been run on Linux
 
-All of it was on one laptop: Linux Mint 22.3, an NVIDIA GTX 1060 on driver 580 and an Intel HD 630, with the editor on a Windows PC and the public relay between them.
+Two machines have run it, each with the editor on a Windows PC and the public relay between them:
 
-- The tests pass there, 15 of 15, with the atlas pass checked on the GTX 1060 and on Mesa's software rasterizer.
-- One sender's picture and a Mikan client were both sent to the editor, headless, with the frame built in memory and with it built on the card. A client's frames arrived as DMA-BUFs and were read on the card.
-- The NVIDIA encoder ran with frames from memory and with frames as textures. The VAAPI encoder ran on the Intel card in the encoder test only, at constant quality, which is the one rate mode that card's driver offers.
+- a laptop on Linux Mint 22.3 with an NVIDIA GTX 1060 on driver 580 and an Intel HD 630
+- a Steam Machine on SteamOS 3.8.16 with an AMD Navi 33 card, inside an Ubuntu 24.04 container, on Mesa 25.2.8
+
+On both:
+
+- The tests pass, 15 of 15. The atlas built on the card is the atlas built in memory, with no code value different, on the GTX 1060, on the AMD card and on Mesa's software rasterizer.
+- One sender's picture and a Mikan client were both sent to the editor, headless, with the frame built in memory and with it built on the card, and no frame arrived unshowable.
+- The encoder took the frame as a texture: the NVIDIA encoder on the laptop, and the VAAPI encoder at a constant bitrate on the AMD card. On the AMD card a change of bitrate while the encoder ran settled within 3 frames.
+
+A Mikan client's 1920x1440 picture travels in a 1920x2160 frame. These are the middle times for that frame, from the client publishing it to the tap having sent it:
+
+| | Frame built on the card | Frame built in memory |
+|---|---|---|
+| GTX 1060, NVIDIA encoder | 14.7 ms, of which encoding 11.5 | 37.5 ms, of which encoding 13.8 |
+| AMD Navi 33, VAAPI encoder | 22.5 ms, of which encoding 19.7 | 43.6 ms, of which encoding 23.7 |
+
+On the AMD card the frame takes longer than the 16.7 ms a 60 a second client allows. Fed from memory with nothing else running, the same encoder takes 12.7 ms for that frame, so about 7 ms of the 19.7 is the copy of the frame into the encoder's surface on the card.
+
+Only on the laptop:
+
+- The VAAPI encoder ran on the Intel card in the encoder test alone, at constant quality, which is the one rate mode that card's driver offers.
 - The window sent one sender's picture, disconnected, connected again and closed.
+- A client's frames were seen to arrive as DMA-BUFs and be read on the card.
 
 Not run anywhere yet:
 
-- anything on an AMD card, and anything on SteamOS. `docs/steam-machine.md` is the list of steps for that.
-- the VAAPI encoder at a bitrate, its change of bitrate while it runs, and a whole session through it
-- a DMA-BUF read on a Mesa driver
+- a DMA-BUF read that is known to have happened on a Mesa driver. The AMD run built its frame on the card, and its logs do not say whether the client's buffers came as DMA-BUFs or as memory.
 - the Linux job of the build workflow
-- the window on a display that is not X11, and a Mikan client sent from the window
+- the window on a display that is not X11, a Mikan client sent from the window, and the window on SteamOS
+- SteamOS's game mode. The Steam Machine was in desktop mode.
+
+`docs/steam-machine.md` has the steps of the Steam Machine run and what it printed.
 
 ## Tests
 

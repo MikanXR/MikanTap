@@ -1,6 +1,6 @@
 # Running MikanTap on a Steam Machine
 
-This is the list of steps for the first run of MikanTap on a Steam Machine, which is the first run on an AMD graphics card and the first on SteamOS. None of it has been run yet. Each step says what to look for and what to write down, because the point of the run is to learn what the AMD encoder and driver do.
+This is the list of steps for running MikanTap on a Steam Machine, which is how it is run on an AMD graphics card and on SteamOS. Each step says what to look for and what to write down. The steps were run once, on 2026-12-09, and [what the first run found](#what-the-first-run-found) is at the end.
 
 One thing the numbers will and will not show. On Linux the AMD encoder is reached through Mesa's VAAPI driver. On Windows it is reached through AMF and Media Foundation, as the `mf-amd` encoder. So the numbers describe the AMD encoder hardware and the Linux tap, and not the Windows `mf-amd` path.
 
@@ -25,8 +25,10 @@ Inside the container:
 
 ```
 sudo apt update
-sudo apt install build-essential cmake ninja-build pkg-config git curl libssl-dev libavcodec-dev libavutil-dev libpipewire-0.3-dev libgl-dev libegl-dev libopengl-dev libsdl2-dev mesa-va-drivers vainfo
+sudo apt install build-essential cmake ninja-build pkg-config git curl libssl-dev libavcodec-dev libavutil-dev libpipewire-0.3-dev libgl-dev libegl-dev libopengl-dev libsdl2-dev mesa-va-drivers vainfo pipewire
 ```
+
+`pipewire` is there for the file `client.conf`, which PipeWire's library reads before it will talk to the desktop's daemon. No second daemon is started.
 
 ## 2. Check the encoder before building anything
 
@@ -60,19 +62,19 @@ build/tests/test_pipewire_capture
 ```
 
 - `test_gpu_atlas` names each graphics card it draws on. The AMD card should be there with no differences from the atlas built in memory.
-- `test_encoders` runs `vaapi` four ways: `cbr` and `cqp`, each with frames from memory and with frames as textures. On the Intel laptop only `cqp` opened, so `cbr` on AMD is new ground. For each, write down whether it opened, the line that describes it, and the worst mean difference. The description ends with `frames as textures` when the frame was copied into the encoder's surface on the card, and with `frames as textures read back` when the driver refused that and the frame went through memory.
+- `test_encoders` runs `vaapi` four ways: `cbr` and `cqp`, each with frames from memory and with frames as textures. On the Intel laptop only `cqp` opened. On the AMD card all four did. For each, write down whether it opened, the line that describes it, and the worst mean difference. The description ends with `frames as textures` when the frame was copied into the encoder's surface on the card, and with `frames as textures read back` when the driver refused that and the frame went through memory.
 - `test_pipewire_capture` says whether a PipeWire daemon answered from inside the container. If it says none did, the capture cannot work from the container and that is the thing to report.
 
 ## 4. Measure the encoder alone
 
 ```
 build/tools/taptest/taptest bench --encoder vaapi --size 1920x1080 --atlas --paced --seconds 10
-build/tools/taptest/taptest bench --encoder vaapi --size 3840x2160 --atlas --paced --seconds 10
-build/tools/taptest/taptest bench --encoder vaapi --size 3840x2160 --atlas --paced --seconds 20 --bitrate-steps 8000,10:2000
-build/tools/taptest/taptest bench --encoder soft --size 3840x2160 --atlas --paced --seconds 10
+build/tools/taptest/taptest bench --encoder vaapi --size 1920x2160 --atlas --paced --seconds 10
+build/tools/taptest/taptest bench --encoder vaapi --size 1920x2160 --atlas --paced --seconds 20 --bitrate-steps 8000,10:2000
+build/tools/taptest/taptest bench --encoder soft --size 1920x2160 --atlas --paced --seconds 10
 ```
 
-3840x2160 is the frame a Mikan client's 1920 pixel wide picture travels in. Keep each table. The third line changes the bitrate while the encoder runs, which no VAAPI driver has been asked to do by this code yet. The last line is the software encoder on the same machine, for scale.
+1920x2160 is the frame a Mikan client's 1920x1440 picture travels in. Keep each table. The third line changes the bitrate while the encoder runs. The last line is the software encoder on the same machine, for scale. The bench feeds the encoder from memory, so it does not show what the path with frames as textures costs. The client run does.
 
 ## 5. Send a test picture to the editor
 
@@ -113,7 +115,7 @@ LD_LIBRARY_PATH=. ./MikanClientTestCPP -gl -port 8080
 
 Let it run a minute after the picture appears. Then run both again with `--cpu-atlas` and `--frame-log ~/client_cpu.csv`.
 
-Keep the two CSV files and a status line from each run. Each row of a CSV is one frame sent: `publish_us` is when the client published it, `sent_us` is when the tap had sent it, and `encode_ms` is the encoder's share. On the laptop's GTX 1060, at the client's full picture size, the middle frame took 14.7 ms from publish to sent with the frame built on the card and 37.5 ms with it built in memory. Those two numbers are what the AMD run is to be set beside.
+Keep the two CSV files and a status line from each run. Each row of a CSV is one frame sent: `publish_us` is when the client published it, `sent_us` is when the tap had sent it, and `encode_ms` is the encoder's share. On the laptop's GTX 1060, at the client's full picture size, the middle frame took 14.7 ms from publish to sent with the frame built on the card and 37.5 ms with it built in memory. Those two numbers are what an AMD run is set beside.
 
 ## What to bring back
 
@@ -127,6 +129,49 @@ Keep the two CSV files and a status line from each run. Each row of a CSV is one
 
 - **The `vaapi` encoder does not open at `cbr`.** Mesa's AMD driver may want another rate mode. `test_encoders` shows whether `cqp` opens. A tap that can only encode at constant quality cannot follow the link, so this would need work before AMD is usable.
 - **`frames as textures read back`.** The driver refused to hand its surface out as a DMA-BUF that can be drawn into, or refused the write. The tap still works, with one copy of the frame through memory, and the bench numbers say what that costs.
-- **The client's frames do not arrive on the card.** The tap asks the client for DMA-BUFs with the formats and modifiers its own card lists, and falls back to plain memory when an import fails. The status line says which. On Mesa this path has not been run at all.
-- **No PipeWire from inside the container.** Then build in the container and run the tap outside it, where the same libraries have to be present, or find what the container is missing. Report which.
+- **The client's frames do not arrive on the card.** The tap asks the client for DMA-BUFs with the formats and modifiers its own card lists, and falls back to plain memory when an import fails. The status line says which. On Mesa it is not yet known which of the two happens.
+- **No PipeWire from inside the container.** `can't load config client.conf` means the `pipewire` package is not installed in the container. Anything else is new, and worth reporting as it is printed.
 - **The window.** `build/app/MikanTap` with no arguments opens it. It needs an X11 display, which the desktop mode has. It is not part of the measurement.
+
+## What the first run found
+
+The run was on 2026-12-09: SteamOS 3.8.16 in desktop mode, an AMD Navi 33 card, Mesa 25.2.8 with the radeonsi driver inside the Ubuntu 24.04 container, the tap driven over ssh, and the editor on a Windows PC on the same network with the direct path through the public relay.
+
+- **`vainfo`** lists `VAProfileH264High` with `VAEntrypointEncSlice`. Ubuntu's Mesa has the H.264 encoder.
+- **Tests:** 15 of 15. `test_gpu_atlas` found no code value different on the AMD card and took 6.25 ms for a 2560x1440 client frame with read back. `test_encoders` opened `vaapi` at `cbr` and at `cqp`, from memory and with frames as textures, with a worst mean difference of 0.70. `test_pipewire_capture` passed with textures once `pipewire` was installed.
+- **The encoder alone, fed from memory:**
+
+| Bench | Encode p50 | Encode p99 | Decode p50 |
+|---|---|---|---|
+| `vaapi` 1920x1080 | 7.11 ms | 7.32 ms | 3.23 ms |
+| `vaapi` 1920x2160 | 12.74 ms | 13.46 ms | 6.10 ms |
+| `soft` 1920x2160 | 7.59 ms | 8.93 ms | 1.71 ms |
+| `vaapi` 3840x2160 | 24.11 ms | 25.07 ms | 10.15 ms |
+
+- **A change of bitrate** from 8000 to 2000 kbps, at 3840x2160, was within 10% after 3 frames. The encoder is opened again for it, which costs a keyframe.
+- **The test picture, 1280x720:** 1294 frames at the editor with the frame built on the card and 1291 with it built in memory, none unshowable. Encoding took 5.70 ms and 6.12 ms. On the card the status line read `VAAPI on /dev/dri/renderD128 (constant bitrate), frames as textures` and `atlas on the graphics card`.
+- **A Mikan client, 1920x1440 in a 1920x2160 frame, 30 seconds measured after 30 of warm-up:**
+
+| | Frame built on the card | Frame built in memory |
+|---|---|---|
+| Publish to sent p50 | 22.5 ms | 43.6 ms |
+| Publish to sent p95 | 23.3 ms | 66.3 ms |
+| Encode p50 | 19.7 ms | 23.7 ms |
+| Frame event to picture at the editor p50 | 54.1 ms | 84.8 ms |
+| Frame events that got a picture | 99.6% | 90.4% |
+| Queue size the editor asked for | 3 | 4 |
+| Frames the editor counted as missed | 23 | 1342 |
+
+What it means:
+
+- The Linux tap works on the AMD card, with the frame built on the card and the encoder reading it there. Nothing fell back to memory.
+- The AMD encoder is the slow part. With frames as textures it takes 19.7 ms for a client's frame, which is over the 16.7 ms a 60 a second client allows. The test client publishes about 29 a second, so nothing was lost in this run.
+- From memory the same encoder takes 12.7 ms for that frame. The 7 ms between is the copy of the frame into the encoder's surface on the card and the wait for it. Drawing the frame straight into the surface would remove that copy, and is the first thing to try.
+- The software encoder is faster than the AMD one on this machine at this size, 7.6 ms against 12.7 ms, when both are fed from memory.
+
+What the run did not settle:
+
+- Whether the client's buffers arrived as DMA-BUFs. The client's log for the run on the card did not keep the line that says.
+- The window, and SteamOS's game mode. Neither was tried.
+
+The client was not built on the Steam Machine. `MikanClientTestCPP` and the ten libraries it loads were copied from a Linux Mint 22.3 build, which runs in the Ubuntu 24.04 container as it is.
