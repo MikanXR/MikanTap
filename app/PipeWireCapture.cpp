@@ -3,6 +3,7 @@
 #include "Clock.h"
 #include "GlCommon.h"
 #include "GpuAtlas.h"
+#include "Profiler.h"
 #include "TapVideo.h"
 
 #include <pipewire/pipewire.h>
@@ -351,6 +352,8 @@ public:
 
 	bool capture(std::vector<uint8_t>& outPixels, int& outWidth, int& outHeight)
 	{
+		MIKANTAP_ZONE("capture");
+
 		if (!ensureConnected())
 		{
 			return false;
@@ -395,6 +398,8 @@ public:
 
 	bool captureFrame(int64_t sequence, std::vector<uint8_t>& outPixels, int& outWidth, int& outHeight)
 	{
+		MIKANTAP_ZONE("capture frame");
+
 		if (!m_connection)
 		{
 			return false;
@@ -767,6 +772,8 @@ private:
 	// m_texture: a copy on the card from a DMA-BUF, a load from plain memory.
 	bool copyToTexture(pw_buffer* buffer)
 	{
+		MIKANTAP_ZONE("copy to texture");
+
 		const auto pooled= m_pool.find(buffer);
 
 		if (pooled == m_pool.end() || buffer->buffer->n_datas < 1 || m_width == 0 || m_height == 0)
@@ -862,6 +869,8 @@ private:
 	// With the context held. A texture of a DMA-BUF, and a framebuffer to read it through.
 	bool importShared(const spa_data& data, SharedTexture& outShared) const
 	{
+		MIKANTAP_ZONE("import DMA-BUF");
+
 		const auto display= static_cast<EGLDisplay>(m_gpu->getDisplay());
 		const GlImageTargetTexture imageTargetTexture= getImageTargetTexture();
 
@@ -1184,6 +1193,8 @@ private:
 	// stamped with.
 	static void onStreamProcess(void* userData)
 	{
+		MIKANTAP_ZONE("PipeWire process");
+
 		auto* self= static_cast<Impl*>(userData);
 		pw_buffer* buffer= nullptr;
 		bool hasArrived= false;

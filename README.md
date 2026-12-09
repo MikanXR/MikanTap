@@ -56,6 +56,10 @@ cmake --build build-libs --config Release
 
 A project that takes this one in with `add_subdirectory` gets the two libraries, `mikantap_transport` and `mikantap_codec`, with the tools, the app and the tests off unless it turns them on. Set `MIKANTAP_LIBDATACHANNEL_DIR` to the `lib/cmake/LibDataChannel` folder of a libdatachannel package to use that package in place of the one under `deps/`, and a project that already has the `LibDataChannel::LibDataChannel` target keeps its own. Set `MIKANTAP_NVENC_INCLUDE_DIR` to the folder that holds `nvEncodeAPI.h` to use a header from somewhere other than `deps/nvenc`.
 
+### The profiler
+
+`-DMIKANTAP_TRACY=ON -DMIKANTAP_TRACY_DIR=<folder>` builds the [Tracy](https://github.com/wolfpld/tracy) profiler client in, with zones on the capture, the frame, the encoder and the send. The folder is a Tracy 0.15 source tree, which is not part of this repository. A project that takes this one in and already has a `TracyClient` target has that one used. The client listens on port 8288 of the machine it runs on and no other address, and collects nothing until a viewer connects. From another machine, forward the port: `ssh -N -L 8288:127.0.0.1:8288 <user>@<machine>`. A build without the option holds no Tracy code.
+
 ### The app icon
 
 The app's icon is compiled into `MikanTap.exe` from `icon.ico` in a branding folder. The configure prints the folder it chose as `Branding:`, and it chooses the first of these:
@@ -123,6 +127,7 @@ On both:
 
 - The tests pass, 15 of 15. The atlas built on the card is the atlas built in memory, with no code value different, on the GTX 1060, on the AMD card and on Mesa's software rasterizer.
 - One sender's picture and a Mikan client were both sent to the editor, headless, with the frame built in memory and with it built on the card, and no frame arrived unshowable.
+- A client's frames arrived as DMA-BUFs and were read on the card, on the NVIDIA driver and on Mesa's AMD driver.
 - The encoder took the frame as a texture: the NVIDIA encoder on the laptop, and the VAAPI encoder at a constant bitrate on the AMD card. On the AMD card a change of bitrate while the encoder ran settled within 3 frames.
 
 A Mikan client's 1920x1440 picture travels in a 1920x2160 frame. These are the middle times for that frame, from the client publishing it to the tap having sent it:
@@ -131,19 +136,17 @@ A Mikan client's 1920x1440 picture travels in a 1920x2160 frame. These are the m
 |---|---|---|
 | GTX 1060, NVIDIA encoder | 14.7 ms, of which encoding 11.5 | 37.5 ms, of which encoding 13.8 |
 | AMD Navi 33, VAAPI encoder | 22.5 ms, of which encoding 19.7 | 43.6 ms, of which encoding 23.7 |
+| AMD Navi 33, VAAPI encoder, card held at its high performance level | 7.2 ms, of which encoding 6.3 | not measured |
 
-On the AMD card the frame takes longer than the 16.7 ms a 60 a second client allows. Fed from memory with nothing else running, the same encoder takes 12.7 ms for that frame, so about 7 ms of the 19.7 is the copy of the frame into the encoder's surface on the card.
+On the AMD card as it comes, the frame takes longer than the 16.7 ms a 60 a second client allows. The time is the card's own: the tap waits on the encode job, and the driver runs the encoder at its lowest clocks under this load. The copy of the frame into the encoder's surface is 1.1 ms of it. With the card held at its high performance level the same frame encodes in 6.3 ms. That is a setting of the whole machine that needs root, and `docs/steam-machine.md` has it.
 
 Only on the laptop:
 
 - The VAAPI encoder ran on the Intel card in the encoder test alone, at constant quality, which is the one rate mode that card's driver offers.
 - The window sent one sender's picture, disconnected, connected again and closed.
-- A client's frames were seen to arrive as DMA-BUFs and be read on the card.
 
 Not run anywhere yet:
 
-- a DMA-BUF read that is known to have happened on a Mesa driver. The AMD run built its frame on the card, and its logs do not say whether the client's buffers came as DMA-BUFs or as memory.
-- the Linux job of the build workflow
 - the window on a display that is not X11, a Mikan client sent from the window, and the window on SteamOS
 - SteamOS's game mode. The Steam Machine was in desktop mode.
 

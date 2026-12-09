@@ -1,6 +1,7 @@
 #include "AvCommon.h"
 #include "GlCommon.h"
 #include "GpuAtlas.h"
+#include "Profiler.h"
 #include "VideoCodec.h"
 
 extern "C"
@@ -174,6 +175,8 @@ public:
 	bool encode(const uint8_t* nv12, uint32_t frameIndex, std::vector<EncodedFrame>& finished,
 				std::string& error) override
 	{
+		MIKANTAP_ZONE("encode from memory");
+
 		if (!beginFrame(finished, error))
 		{
 			return false;
@@ -216,6 +219,8 @@ public:
 	bool encodeTexture(GpuTexture* nv12, uint32_t frameIndex, std::vector<EncodedFrame>& finished,
 					   std::string& error) override
 	{
+		MIKANTAP_ZONE("encode texture");
+
 		if (m_gl == nullptr || nv12 == nullptr || nv12->name == 0)
 		{
 			error= "the encoder was not opened for textures";
@@ -231,7 +236,13 @@ public:
 				return false;
 			}
 
-			const int result= av_hwframe_get_buffer(m_context->hw_frames_ctx, m_frame.get(), 0);
+			int result= 0;
+
+			{
+				MIKANTAP_ZONE("take a surface");
+
+				result= av_hwframe_get_buffer(m_context->hw_frames_ctx, m_frame.get(), 0);
+			}
 
 			if (result < 0)
 			{
@@ -297,6 +308,8 @@ private:
 	// the rate asked for is far from the one it has
 	bool beginFrame(std::vector<EncodedFrame>& finished, std::string& error)
 	{
+		MIKANTAP_ZONE("begin frame");
+
 		if (!m_context)
 		{
 			error= "the encoder is not open";
@@ -325,7 +338,13 @@ private:
 		m_frame->pict_type= m_isKeyframeWanted ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
 		m_isKeyframeWanted= false;
 
-		const int result= avcodec_send_frame(m_context.get(), m_frame.get());
+		int result= 0;
+
+		{
+			MIKANTAP_ZONE("avcodec_send_frame");
+
+			result= avcodec_send_frame(m_context.get(), m_frame.get());
+		}
 
 		av_frame_unref(m_frame.get());
 
@@ -359,6 +378,8 @@ private:
 	// holds, on the card. False when the surface cannot be drawn into.
 	bool drawIntoSurface(const GpuTexture& nv12)
 	{
+		MIKANTAP_ZONE("copy into the surface");
+
 		const Surface* surface= findSurface();
 
 		if (surface == nullptr || !makeChromaProgram())
@@ -400,7 +421,11 @@ private:
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		// The encoder reads the surface outside OpenGL, so the drawing has to
 		// be done before it is handed over.
-		glFinish();
+		{
+			MIKANTAP_ZONE("glFinish");
+
+			glFinish();
+		}
 		return glGetError() == GL_NO_ERROR;
 	}
 
@@ -444,6 +469,8 @@ private:
 	// first time it is met. Null when the driver will not share it so.
 	const Surface* findSurface()
 	{
+		MIKANTAP_ZONE("find surface");
+
 		const auto id= reinterpret_cast<uintptr_t>(m_frame->data[3]);
 
 		for (const Surface& surface : m_surfaces)
@@ -821,9 +848,17 @@ private:
 
 	bool receive(std::vector<EncodedFrame>& finished, std::string& error)
 	{
+		MIKANTAP_ZONE("receive packets");
+
 		while (true)
 		{
-			const int result= avcodec_receive_packet(m_context.get(), m_packet.get());
+			int result= 0;
+
+			{
+				MIKANTAP_ZONE("avcodec_receive_packet");
+
+				result= avcodec_receive_packet(m_context.get(), m_packet.get());
+			}
 
 			if (result == AVERROR(EAGAIN) || result == AVERROR_EOF)
 			{

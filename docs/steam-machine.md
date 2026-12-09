@@ -113,6 +113,8 @@ Accept the client in the editor, then start the client on the Steam Machine's de
 LD_LIBRARY_PATH=. ./MikanClientTestCPP -gl -port 8080
 ```
 
+The screen has to stay on. With the display asleep the client draws about 2 frames a second, and the run measures nothing. Over ssh, `XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-0 kscreen-doctor --dpms on` wakes it.
+
 Let it run a minute after the picture appears. Then run both again with `--cpu-atlas` and `--frame-log ~/client_cpu.csv`.
 
 Keep the two CSV files and a status line from each run. Each row of a CSV is one frame sent: `publish_us` is when the client published it, `sent_us` is when the tap had sent it, and `encode_ms` is the encoder's share. On the laptop's GTX 1060, at the client's full picture size, the middle frame took 14.7 ms from publish to sent with the frame built on the card and 37.5 ms with it built in memory. Those two numbers are what an AMD run is set beside.
@@ -131,6 +133,7 @@ Keep the two CSV files and a status line from each run. Each row of a CSV is one
 - **`frames as textures read back`.** The driver refused to hand its surface out as a DMA-BUF that can be drawn into, or refused the write. The tap still works, with one copy of the frame through memory, and the bench numbers say what that costs.
 - **The client's frames do not arrive on the card.** The tap asks the client for DMA-BUFs with the formats and modifiers its own card lists, and falls back to plain memory when an import fails. The status line says which. On Mesa it is not yet known which of the two happens.
 - **No PipeWire from inside the container.** `can't load config client.conf` means the `pipewire` package is not installed in the container. Anything else is new, and worth reporting as it is printed.
+- **The encoder is slow.** An AMD card runs its encoder at low clocks unless it is told otherwise, and a client's frame then takes about 20 ms to encode. "The card's performance level" below has the setting and what it costs.
 - **The window.** `build/app/MikanTap` with no arguments opens it. It needs an X11 display, which the desktop mode has. It is not part of the measurement.
 
 ## What the first run found
@@ -165,13 +168,46 @@ The run was on 2026-12-09: SteamOS 3.8.16 in desktop mode, an AMD Navi 33 card, 
 What it means:
 
 - The Linux tap works on the AMD card, with the frame built on the card and the encoder reading it there. Nothing fell back to memory.
-- The AMD encoder is the slow part. With frames as textures it takes 19.7 ms for a client's frame, which is over the 16.7 ms a 60 a second client allows. The test client publishes about 29 a second, so nothing was lost in this run.
-- From memory the same encoder takes 12.7 ms for that frame. The 7 ms between is the copy of the frame into the encoder's surface on the card and the wait for it. Drawing the frame straight into the surface would remove that copy, and is the first thing to try.
+- The AMD encoder is the slow part as the card comes. With frames as textures it takes 19.7 ms for a client's frame, which is over the 16.7 ms a 60 a second client allows. The test client publishes about 29 a second, so nothing was lost in this run.
+- The time is not the tap's. "The card's performance level" below has where it goes.
 - The software encoder is faster than the AMD one on this machine at this size, 7.6 ms against 12.7 ms, when both are fed from memory.
 
 What the run did not settle:
 
-- Whether the client's buffers arrived as DMA-BUFs. The client's log for the run on the card did not keep the line that says.
 - The window, and SteamOS's game mode. Neither was tried.
+
+A later run showed that the client's buffers arrive as DMA-BUFs and are read on the card.
+
+## The card's performance level
+
+A second look, with the Tracy profiler and `strace`, found where the 20 ms goes:
+
+- All of it is one call, `avcodec_send_frame`, at 20.7 ms on most frames whatever the frame's timing. The rest of a frame is about 1.5 ms: the copy into the encoder's surface 1.1 ms, drawing the frame 0.04 ms.
+- Inside the call the tap is in one wait in the kernel, `DRM_IOCTL_SYNCOBJ_WAIT`, for the card's encode job to end.
+- While it waits the card's encoder clocks are at the low end: `pp_dpm_vclk` at 769 MHz and `pp_dpm_dclk` at 513 MHz, with `vcn_busy_percent` at 50 to 66. These are files of `/sys/class/drm/card0/device`, and reading them needs no root.
+
+The driver's power management does not raise the clocks for this load. Holding the card at its high performance level does:
+
+```
+echo high | sudo tee /sys/class/drm/card0/device/power_dpm_force_performance_level
+```
+
+| A Mikan client, 1920x1440 in a 1920x2160 frame, p50 | Level `auto` | Level `high` |
+|---|---|---|
+| Encode | 21.8 ms | 6.3 ms |
+| Publish to sent | 22.4 ms | 7.2 ms |
+| Frame event to picture at the editor | 54.5 ms | 40.8 ms |
+| Encoder clocks, `vclk` and `dclk` | 769 and 513 MHz | 2733 and 2049 MHz |
+| `vcn_busy_percent` | 50 to 66 | 21 to 23 |
+
+The bench of step 4 at 1920x2160 goes from 12.6 ms to 4.8 ms.
+
+The setting is for the whole machine. The card draws more power at it, and a restart puts it back to `auto`, as does:
+
+```
+echo auto | sudo tee /sys/class/drm/card0/device/power_dpm_force_performance_level
+```
+
+Not explained: at `auto` the tap's encode takes 21.8 ms where the bench takes 12.6 ms for a frame of the same size at the same clocks. The card's video power profile, in `pp_power_profile_mode`, may raise the clocks at a lower cost than `high`. It was not tried.
 
 The client was not built on the Steam Machine. `MikanClientTestCPP` and the ten libraries it loads were copied from a Linux Mint 22.3 build, which runs in the Ubuntu 24.04 container as it is.

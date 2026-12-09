@@ -1,5 +1,6 @@
 #include "GlCommon.h"
 #include "GpuAtlas.h"
+#include "Profiler.h"
 
 #include <array>
 #include <cstdio>
@@ -200,7 +201,11 @@ public:
 
 	void enter() override
 	{
-		m_mutex.lock();
+		{
+			MIKANTAP_ZONE("wait for the graphics context");
+
+			m_mutex.lock();
+		}
 
 		if (m_depth++ == 0)
 		{
@@ -756,6 +761,8 @@ public:
 	bool readPreview(GpuTexture* texture, int maxWidth, std::vector<uint8_t>& outPixels, int& outWidth, int& outHeight,
 					 std::string& error) override
 	{
+		MIKANTAP_ZONE("read preview");
+
 		if (texture == nullptr || texture->name == 0 || maxWidth <= 0 || texture->width <= 0)
 		{
 			return false;

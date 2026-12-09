@@ -3,6 +3,7 @@
 #include "Clock.h"
 #include "EncoderBudget.h"
 #include "GpuAtlas.h"
+#include "Profiler.h"
 #include "VideoCodec.h"
 
 #ifdef _WIN32
@@ -216,6 +217,8 @@ public:
 	bool submitTextures(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
 						int64_t publishedIndex) override
 	{
+		MIKANTAP_ZONE("submit textures");
+
 		bool hasFailed= false;
 #ifndef _WIN32
 		// One hold of the context for the drawing and the encoding together
@@ -258,6 +261,8 @@ public:
 	template <typename PackAtlas>
 	void submitAtlas(int64_t publishedIndex, PackAtlas packAtlasInto)
 	{
+		MIKANTAP_ZONE("submit atlas");
+
 		std::lock_guard<std::mutex> submitLock(m_submitMutex);
 
 		// The link's own word on its state, which is ahead of the callback
@@ -345,12 +350,17 @@ public:
 		}
 
 		const double encodeMs= double(nowMicros() - encodeStart) / 1000.0;
+
+		MIKANTAP_PLOT("encode ms", encodeMs);
+		MIKANTAP_FRAME_SENT();
 		const uint32_t frameIndex= m_nextFrameIndex;
 
 		m_nextFrameIndex++;
 
 		for (const EncodedFrame& frame : finished)
 		{
+			MIKANTAP_ZONE("link send");
+
 			const int64_t framePublishedIndex= takePublishedIndex(frame.frameIndex);
 
 			m_link->sendFrame(frame.data.data(), frame.data.size(), frame.frameIndex, frame.isKeyframe,
@@ -429,6 +439,8 @@ private:
 #ifndef _WIN32
 	bool encodeAtlasTexture(std::vector<EncodedFrame>& finished, std::string& error)
 	{
+		MIKANTAP_ZONE("encode atlas texture");
+
 		return m_encoder->encodeTexture(&m_gpuTexture, m_nextFrameIndex, finished, error);
 	}
 
@@ -438,6 +450,8 @@ private:
 	bool drawAtlas(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
 				   int& outAtlasWidth, int& outAtlasHeight, std::string& error)
 	{
+		MIKANTAP_ZONE("draw atlas");
+
 		if (sources.color == nullptr || sources.color->name == 0)
 		{
 			return false;
@@ -614,6 +628,8 @@ private:
 
 	bool encodeAtlasTexture(std::vector<EncodedFrame>& finished, std::string& error)
 	{
+		MIKANTAP_ZONE("encode atlas texture");
+
 		return m_encoder->encodeTexture(m_gpuTexture.Get(), m_nextFrameIndex, finished, error);
 	}
 
@@ -623,6 +639,8 @@ private:
 	bool drawAtlas(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
 				   int& outAtlasWidth, int& outAtlasHeight, std::string& error)
 	{
+		MIKANTAP_ZONE("draw atlas");
+
 		if (sources.color == nullptr)
 		{
 			return false;

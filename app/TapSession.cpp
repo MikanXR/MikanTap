@@ -3,6 +3,7 @@
 #include "Clock.h"
 #include "GeometryServer.h"
 #include "GpuAtlas.h"
+#include "Profiler.h"
 #include "RelaySignaling.h"
 #include "TapControl.h"
 #include "TapVideo.h"
@@ -270,6 +271,8 @@ bool TapSession::getPreview(uint64_t& inOutSerial, std::vector<uint8_t>& outPixe
 
 void TapSession::onClientPublish()
 {
+	MIKANTAP_EVENT("client publish");
+
 	{
 		std::lock_guard<std::mutex> lock(m_wakeMutex);
 		m_isPublishWaiting= true;
@@ -281,6 +284,8 @@ void TapSession::onClientPublish()
 void TapSession::waitForNextFrame(std::chrono::steady_clock::time_point due,
 								  std::chrono::steady_clock::time_point earliest)
 {
+	MIKANTAP_ZONE("wait for the next frame");
+
 	bool isWoken= false;
 
 	{
@@ -305,6 +310,8 @@ void TapSession::queueLinkState(LinkState state)
 
 void TapSession::runWorker()
 {
+	MIKANTAP_THREAD_NAME("tap session");
+
 #ifdef _WIN32
 	// The default timer granularity would bunch frames together.
 	timeBeginPeriod(1);
@@ -377,6 +384,8 @@ void TapSession::runWorker()
 
 void TapSession::handleLinkStates()
 {
+	MIKANTAP_ZONE("link states");
+
 	std::deque<LinkState> states;
 
 	{
@@ -503,6 +512,8 @@ void TapSession::leaveGpu(const std::string& reason)
 
 void TapSession::capturePicture()
 {
+	MIKANTAP_ZONE("capture picture");
+
 	int64_t publishedIndex= -1;
 	int64_t publishMicros= 0;
 
@@ -550,6 +561,8 @@ void TapSession::capturePicture()
 
 void TapSession::submitPicture()
 {
+	MIKANTAP_ZONE("submit picture");
+
 	if (m_linkState != LinkState::connected || !m_hasPicture)
 	{
 		return;
@@ -672,6 +685,8 @@ void TapSession::updateSnapshot()
 
 void TapSession::updatePreview()
 {
+	MIKANTAP_ZONE("update preview");
+
 	const auto now= std::chrono::steady_clock::now();
 
 	if (now - m_lastPreviewTime < k_previewInterval)

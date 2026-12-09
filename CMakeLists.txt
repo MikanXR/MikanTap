@@ -22,6 +22,41 @@ option(MIKANTAP_BUILD_APP "Build the MikanTap app" ${PROJECT_IS_TOP_LEVEL})
 set(MIKANTAP_NVENC_INCLUDE_DIR "${PROJECT_SOURCE_DIR}/deps/nvenc" CACHE PATH
 	"The folder that holds nvEncodeAPI.h. Without the header the NVIDIA encoder builds to a stub.")
 
+# The Tracy profiler client, for finding where a frame's time goes. A build
+# that does not ask for it includes no Tracy header and links no Tracy code.
+# The source is not part of this repository: MIKANTAP_TRACY_DIR is a Tracy
+# source tree, such as the MikanXR checkout's thirdparty/tracy. A project that
+# takes this one in and already has a TracyClient target, as the MikanXR editor
+# does, has that one used. The client listens on this machine alone, on a port
+# of its own, and collects nothing until a viewer connects.
+option(MIKANTAP_TRACY "Build with the Tracy profiler client" OFF)
+set(MIKANTAP_TRACY_DIR "" CACHE PATH "A Tracy source tree, for MIKANTAP_TRACY")
+set(MIKANTAP_TRACY_PORT 8288)
+# Everything that opens profiler zones links this. It is empty without MIKANTAP_TRACY.
+add_library(mikantap_profiler INTERFACE)
+
+if(MIKANTAP_TRACY)
+	if(NOT TARGET TracyClient)
+		if(NOT EXISTS "${MIKANTAP_TRACY_DIR}/public/TracyClient.cpp")
+			message(FATAL_ERROR "MIKANTAP_TRACY is on and MIKANTAP_TRACY_DIR is not a Tracy source tree: '${MIKANTAP_TRACY_DIR}'")
+		endif()
+
+		set(TRACY_ENABLE ON CACHE BOOL "" FORCE)
+		set(TRACY_ON_DEMAND ON CACHE BOOL "" FORCE)
+		set(TRACY_ONLY_LOCALHOST ON CACHE BOOL "" FORCE)
+		set(TRACY_NO_BROADCAST ON CACHE BOOL "" FORCE)
+		set(TRACY_NO_CRASH_HANDLER ON CACHE BOOL "" FORCE)
+		add_subdirectory("${MIKANTAP_TRACY_DIR}" ${CMAKE_BINARY_DIR}/tracy EXCLUDE_FROM_ALL)
+		target_compile_definitions(TracyClient PUBLIC TRACY_DATA_PORT=${MIKANTAP_TRACY_PORT})
+		message(STATUS "Tracy profiler client: built in, port ${MIKANTAP_TRACY_PORT}")
+	else()
+		message(STATUS "Tracy profiler client: the one this build already has")
+	endif()
+
+	target_link_libraries(mikantap_profiler INTERFACE Tracy::TracyClient)
+	target_compile_definitions(mikantap_profiler INTERFACE MIKANTAP_TRACY)
+endif()
+
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/LibDataChannel.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/Warnings.cmake)
 
