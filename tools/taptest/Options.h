@@ -1,5 +1,11 @@
 #pragma once
 
+#ifdef MIKANTAP_HAS_CODEC
+#include "VideoCodec.h"
+#else
+constexpr const char* k_softwareEncoderName= "none";
+#endif
+
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -10,9 +16,9 @@ struct Options
 	// The bench command: encode and decode in one process, with no network.
 	bool isBench= false;
 
-	// Real video. The encoder is one of mf-soft, mf-nvidia, mf-amd, mf-intel, nvenc.
+	// Real video. The encoder is one createVideoEncoder knows by name.
 	bool useRealVideo= false;
-	std::string encoderName= "mf-soft";
+	std::string encoderName= k_softwareEncoderName;
 	int videoWidth= 1920;
 	int videoHeight= 1080;
 	// The right half of the picture is a matte, as a color-and-alpha frame has.

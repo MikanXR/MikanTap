@@ -2,7 +2,15 @@
 
 #include <imgui.h>
 
+#include <cstddef>
+
+#ifdef _WIN32
 #include <windows.h>
+#else
+// The font's bytes, from TapFont.S
+extern "C" const unsigned char g_mikanTapFont[];
+extern "C" const unsigned char g_mikanTapFontEnd[];
+#endif
 
 namespace mikantap::app
 {
@@ -107,6 +115,7 @@ void applyTapStyle()
 
 bool loadTapFont()
 {
+#ifdef _WIN32
 	HMODULE module= GetModuleHandleW(nullptr);
 	HRSRC resource= FindResourceW(module, L"MIKANTAP_UI_FONT", MAKEINTRESOURCEW(10)); // RT_RCDATA
 
@@ -123,6 +132,11 @@ bool loadTapFont()
 	{
 		return false;
 	}
+#else
+	// ImGui takes the bytes as writable, and does not write to them.
+	void* bytes= const_cast<unsigned char*>(g_mikanTapFont);
+	const ptrdiff_t byteCount= g_mikanTapFontEnd - g_mikanTapFont;
+#endif
 
 	// The bytes are part of the executable's image, which outlives ImGui.
 	ImFontConfig config;

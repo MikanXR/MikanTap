@@ -3,7 +3,8 @@
 #include <string>
 
 // What the window remembers between runs, kept as a small JSON file in
-// %APPDATA%\MikanTap beside Dear ImGui's own ini file.
+// %APPDATA%\MikanTap, or ~/.config/MikanTap on Linux, beside Dear ImGui's own
+// ini file.
 
 namespace mikantap::app
 {
@@ -25,7 +26,8 @@ struct AppSettings
 // The name this end goes by when the person gave none: the computer's name
 std::string getComputerName();
 
-// %APPDATA%\MikanTap, made if it is missing. Empty when there is no such folder.
+// The folder the settings are kept in, made if it is missing. Empty when there
+// is no such folder.
 std::string getSettingsFolder();
 
 // Leaves the defaults in place for anything the file does not hold

@@ -18,7 +18,7 @@ void printUsage()
 {
 	std::printf("taptest host [options]          create a lobby, print its code, receive\n"
 				"taptest join <code> [options]   join a lobby, send\n"
-				"taptest bench [options]         encode and decode real video with no network (Windows)\n"
+				"taptest bench [options]         encode and decode real video with no network\n"
 				"\n"
 				"Shared options:\n"
 				"  --relay-url <url>              default wss://relay.mikanxr.org\n"
@@ -32,9 +32,13 @@ void printUsage()
 				"                                 (set on both ends)\n"
 				"  --start-bitrate-kbps <n>       first rate when adapting, default 1000 (set on both ends)\n"
 				"\n"
-				"Real video options (Windows):\n"
+				"Real video options:\n"
 				"  --video real|synthetic         what join sends and host expects, default synthetic\n"
+#ifdef _WIN32
 				"  --encoder <name>               mf-soft, mf-nvidia, mf-amd, mf-intel or nvenc, default mf-soft\n"
+#else
+				"  --encoder <name>               soft, vaapi or nvenc, default soft\n"
+#endif
 				"  --size <w>x<h>                 picture size, default 1920x1080\n"
 				"  --atlas                        right half of the picture is a matte\n"
 				"  --rate-mode <mode>             cbr, pcvbr, vbr or lowdelay, default cbr\n"
@@ -282,7 +286,7 @@ int main(int argc, char** argv)
 #ifdef MIKANTAP_HAS_CODEC
 		return runBench(options);
 #else
-		std::printf("bench needs the Windows build\n");
+		std::printf("bench needs a build with the codec library\n");
 		return 2;
 #endif
 	}

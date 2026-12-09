@@ -1007,38 +1007,4 @@ std::unique_ptr<GpuAtlas> GpuAtlas::create(GpuContext& context, std::string& err
 
 	return atlas;
 }
-
-bool GpuAtlas::getSize(StreamLayout layout, int colorWidth, int colorHeight, int maxPictureWidth, GpuAtlasSize& outSize)
-{
-	if (colorWidth <= 0 || colorHeight <= 0)
-	{
-		return false;
-	}
-
-	int width= colorWidth;
-	int height= colorHeight;
-	const int widest= maxPictureWidth > 0 && maxPictureWidth < k_maxPictureWidth ? maxPictureWidth : k_maxPictureWidth;
-
-	if (width > widest)
-	{
-		height= height * widest / width;
-		width= widest;
-	}
-
-	const int trim= layout == StreamLayout::client ? ~3 : ~1;
-
-	width&= trim;
-	height&= trim;
-
-	if (width <= 0 || height <= 0)
-	{
-		return false;
-	}
-
-	outSize.pictureWidth= width;
-	outSize.pictureHeight= height;
-	outSize.atlasWidth= width * 2;
-	outSize.atlasHeight= layout == StreamLayout::client ? height + height / 2 : height;
-	return true;
-}
 } // namespace mikantap

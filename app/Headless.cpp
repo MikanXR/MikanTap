@@ -1,10 +1,14 @@
 #include "Headless.h"
 
+#include "CaptureSource.h"
 #include "RgbaTestPicture.h"
-#include "SpoutCapture.h"
 #include "TapSession.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <csignal>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -19,11 +23,32 @@ namespace
 {
 std::atomic<bool> g_isStopping{false};
 
+#ifdef _WIN32
 BOOL WINAPI handleConsoleControl(DWORD)
 {
 	g_isStopping= true;
 	return TRUE;
 }
+
+void stopOnInterrupt() { SetConsoleCtrlHandler(handleConsoleControl, TRUE); }
+
+const char* const k_senderKind= "Spout sender";
+#else
+void handleSignal(int) { g_isStopping= true; }
+
+// Ctrl+C, and what a closing terminal or a service manager sends
+void stopOnInterrupt()
+{
+	struct sigaction action= {};
+
+	action.sa_handler= handleSignal;
+	sigaction(SIGINT, &action, nullptr);
+	sigaction(SIGTERM, &action, nullptr);
+	sigaction(SIGHUP, &action, nullptr);
+}
+
+const char* const k_senderKind= "PipeWire node";
+#endif
 
 // Whether a run of this many seconds is over. 0 runs until Ctrl+C.
 bool isRunOver(std::chrono::steady_clock::time_point start, int seconds)
@@ -70,7 +95,7 @@ void printStatusLine(const TapSessionSnapshot& snapshot)
 
 int runHeadless(const HeadlessOptions& options)
 {
-	SetConsoleCtrlHandler(handleConsoleControl, TRUE);
+	stopOnInterrupt();
 
 	TapSessionSettings settings;
 	settings.relayUrl= options.relayUrl;
@@ -92,8 +117,8 @@ int runHeadless(const HeadlessOptions& options)
 	}
 	else
 	{
-		std::printf("joining lobby %s on %s as \"%s\", sending Spout sender \"%s\"\n", options.lobbyCode.c_str(),
-					options.relayUrl.c_str(), options.displayName.c_str(), options.senderName.c_str());
+		std::printf("joining lobby %s on %s as \"%s\", sending %s \"%s\"\n", options.lobbyCode.c_str(),
+					options.relayUrl.c_str(), options.displayName.c_str(), k_senderKind, options.senderName.c_str());
 	}
 
 	std::fflush(stdout);
@@ -140,9 +165,9 @@ int runHeadless(const HeadlessOptions& options)
 
 int runCaptureCheck(const HeadlessOptions& options)
 {
-	SetConsoleCtrlHandler(handleConsoleControl, TRUE);
+	stopOnInterrupt();
 
-	SpoutCapture capture(options.senderName);
+	SenderCapture capture(options.senderName);
 	std::vector<uint8_t> pixels;
 	int width= 0;
 	int height= 0;
@@ -154,7 +179,7 @@ int runCaptureCheck(const HeadlessOptions& options)
 	const auto start= std::chrono::steady_clock::now();
 	auto nextLine= start + std::chrono::seconds(1);
 
-	std::printf("reading Spout sender \"%s\"\n", options.senderName.c_str());
+	std::printf("reading %s \"%s\"\n", k_senderKind, options.senderName.c_str());
 	std::fflush(stdout);
 
 	while (!isRunOver(start, options.seconds))

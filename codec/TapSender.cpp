@@ -5,13 +5,19 @@
 #include "GpuAtlas.h"
 #include "VideoCodec.h"
 
+#ifdef _WIN32
 #include <windows.h>
 
 #include <d3d11.h>
 #include <dxgi.h>
 #include <wrl/client.h>
+#else
+#include "GlCommon.h"
+#endif
 
 #include <cstring>
+
+#include <fstream>
 
 #include <atomic>
 #include <deque>
@@ -22,11 +28,13 @@ namespace mikantap
 {
 namespace
 {
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
 
 constexpr UINT k_nvidiaVendorId= 0x10DE;
 constexpr UINT k_amdVendorId= 0x1002;
 constexpr UINT k_intelVendorId= 0x8086;
+#endif
 
 // NVIDIA's encoder holds its rate over this many frames, so a keyframe cannot
 // run far over a normal frame.
@@ -35,6 +43,43 @@ constexpr int k_nvencBufferFrames= 1;
 // How much of each new timing goes into the running average
 constexpr double k_timingBlend= 1.0 / 16.0;
 
+#ifndef _WIN32
+// The encoders worth trying on this machine, best first: NVIDIA's own where
+// there is an NVIDIA card, then VAAPI where there is an AMD or Intel card, then
+// the software one. The kernel lists each card's maker beside its render node.
+std::vector<std::string> listEncodersForThisMachine()
+{
+	bool hasNvidia= false;
+	bool hasVaapi= false;
+
+	for (int index= 128; index < 136; index++)
+	{
+		std::ifstream vendorFile("/sys/class/drm/renderD" + std::to_string(index) + "/device/vendor");
+		std::string vendor;
+
+		if (vendorFile >> vendor)
+		{
+			hasNvidia= hasNvidia || vendor == "0x10de";
+			hasVaapi= hasVaapi || vendor == "0x1002" || vendor == "0x8086";
+		}
+	}
+
+	std::vector<std::string> names;
+
+	if (hasNvidia)
+	{
+		names.push_back("nvenc");
+	}
+
+	if (hasVaapi)
+	{
+		names.push_back("vaapi");
+	}
+
+	names.push_back("soft");
+	return names;
+}
+#else
 // The encoders worth trying on this machine, best first: NVIDIA's own where
 // there is an NVIDIA card, then a hardware encoder through Media Foundation
 // for each maker with a card here, then the software one.
@@ -89,6 +134,7 @@ std::vector<std::string> listEncodersForThisMachine()
 	names.push_back("mf-soft");
 	return names;
 }
+#endif
 
 class TapSenderImpl final : public TapSender
 {
@@ -104,7 +150,11 @@ public:
 
 	// The link goes first. Its destructor returns once none of its threads is
 	// inside a callback, and the callbacks use what is destroyed after it.
-	~TapSenderImpl() override { m_link.reset(); }
+	~TapSenderImpl() override
+	{
+		m_link.reset();
+		releaseGpuObjects();
+	}
 
 	void join(std::unique_ptr<ISignaling> signaling, const std::string& lobbyCode)
 	{
@@ -156,10 +206,21 @@ public:
 					});
 	}
 
+	void releaseGpu() override
+	{
+		std::lock_guard<std::mutex> submitLock(m_submitMutex);
+
+		releaseGpuObjects();
+	}
+
 	bool submitTextures(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
 						int64_t publishedIndex) override
 	{
 		bool hasFailed= false;
+#ifndef _WIN32
+		// One hold of the context for the drawing and the encoding together
+		const GpuScope scope(gpu);
+#endif
 
 		submitAtlas(publishedIndex,
 					[&](int& atlasWidth, int& atlasHeight)
@@ -273,7 +334,7 @@ public:
 			m_isReadBackStale= false;
 		}
 
-		if (!(isTextureEncoded ? m_encoder->encodeTexture(m_gpuTexture.Get(), m_nextFrameIndex, finished, error)
+		if (!(isTextureEncoded ? encodeAtlasTexture(finished, error)
 							   : m_encoder->encode(m_atlas.data(), m_nextFrameIndex, finished, error)))
 		{
 			m_encoder.reset();
@@ -363,6 +424,197 @@ private:
 		}
 
 		return -1;
+	}
+
+#ifndef _WIN32
+	bool encodeAtlasTexture(std::vector<EncodedFrame>& finished, std::string& error)
+	{
+		return m_encoder->encodeTexture(&m_gpuTexture, m_nextFrameIndex, finished, error);
+	}
+
+	// Draws the atlas of these textures on the graphics card, into
+	// m_gpuTexture. False with no error when there is nothing to draw, and
+	// with one when the card cannot do it.
+	bool drawAtlas(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
+				   int& outAtlasWidth, int& outAtlasHeight, std::string& error)
+	{
+		if (sources.color == nullptr || sources.color->name == 0)
+		{
+			return false;
+		}
+
+		GpuAtlasSize size;
+
+		if (!GpuAtlas::getSize(m_settings.layout, sources.color->width, sources.color->height, maxPictureWidth, size))
+		{
+			return false;
+		}
+
+		if (m_gpu != &gpu || !m_gpuAtlas)
+		{
+			releaseGpuObjects();
+			m_gpu= &gpu;
+			m_gpuAtlas= GpuAtlas::create(gpu, error);
+
+			if (!m_gpuAtlas)
+			{
+				return false;
+			}
+		}
+
+		const GpuScope scope(gpu);
+		bool isNew= false;
+
+		if (m_gpuTexture.name == 0 || size.atlasWidth != m_gpuAtlasWidth || size.atlasHeight != m_gpuAtlasHeight)
+		{
+			if (!makeAtlasTexture(size, error))
+			{
+				return false;
+			}
+
+			isNew= true;
+		}
+
+		if (isChanged || isNew)
+		{
+			// One texture of a single channel, the chroma rows under the luma
+			// rows: the bytes of an NV12 picture as they lie in memory
+			GpuTarget luma{m_gpuFramebuffer, 0, 0, false};
+			GpuTarget chroma{m_gpuFramebuffer, 0, size.atlasHeight, true};
+
+			if (!m_gpuAtlas->render(m_settings.layout, sources, size, &luma, &chroma, error))
+			{
+				deleteAtlasTexture();
+				return false;
+			}
+
+			m_isReadBackStale= true;
+		}
+
+		outAtlasWidth= size.atlasWidth;
+		outAtlasHeight= size.atlasHeight;
+		return true;
+	}
+
+	// With the context held
+	bool makeAtlasTexture(const GpuAtlasSize& size, std::string& error)
+	{
+		// An encoder that reads the old texture goes before the texture does.
+		// It would go for the new size in any case.
+		m_encoder.reset();
+		m_atlasWidth= 0;
+		m_atlasHeight= 0;
+		deleteAtlasTexture();
+
+		glGenTextures(1, &m_gpuTexture.name);
+		glBindTexture(GL_TEXTURE_2D, m_gpuTexture.name);
+		glTexStorage2D(GL_TEXTURE_2D, 1, GL_R8, size.atlasWidth, size.atlasHeight * 3 / 2);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glGenFramebuffers(1, &m_gpuFramebuffer);
+		glBindFramebuffer(GL_FRAMEBUFFER, m_gpuFramebuffer);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_gpuTexture.name, 0);
+
+		const bool isComplete= glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+		if (!isComplete)
+		{
+			deleteAtlasTexture();
+			error= "the graphics card cannot draw into the atlas's texture";
+			return false;
+		}
+
+		m_gpuTexture.width= size.atlasWidth;
+		m_gpuTexture.height= size.atlasHeight * 3 / 2;
+		m_gpuAtlasWidth= size.atlasWidth;
+		m_gpuAtlasHeight= size.atlasHeight;
+		return true;
+	}
+
+	// With the context held
+	void deleteAtlasTexture()
+	{
+		glDeleteFramebuffers(1, &m_gpuFramebuffer);
+		glDeleteTextures(1, &m_gpuTexture.name);
+		m_gpuFramebuffer= 0;
+		m_gpuTexture= GpuTexture();
+	}
+
+	// One read of the atlas into m_atlas, in place of a read of every picture
+	// that went into it
+	bool readAtlasBack(std::string& error)
+	{
+		const GpuScope scope(*m_gpu);
+
+		m_atlas.resize(size_t(m_gpuAtlasWidth) * size_t(m_gpuAtlasHeight) * 3 / 2);
+
+		while (glGetError() != GL_NO_ERROR)
+		{
+		}
+
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, m_gpuFramebuffer);
+		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		glReadPixels(0, 0, m_gpuAtlasWidth, m_gpuAtlasHeight * 3 / 2, GL_RED, GL_UNSIGNED_BYTE, m_atlas.data());
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+
+		if (glGetError() != GL_NO_ERROR)
+		{
+			error= "the atlas could not be read back";
+			return false;
+		}
+
+		return true;
+	}
+
+	// Everything made on m_gpu goes, the encoder first where it was opened on it.
+	void releaseGpuObjects()
+	{
+		if (m_gpu == nullptr)
+		{
+			return;
+		}
+
+		const GpuScope scope(*m_gpu);
+
+		if (m_isEncoderOnGpu)
+		{
+			m_encoder.reset();
+			m_atlasWidth= 0;
+			m_atlasHeight= 0;
+			m_isEncoderOnGpu= false;
+		}
+
+		deleteAtlasTexture();
+		m_gpuAtlas.reset();
+		m_gpu= nullptr;
+		m_isAtlasTexture= false;
+	}
+#else
+	void releaseGpuObjects()
+	{
+		if (m_isEncoderOnGpu)
+		{
+			m_encoder.reset();
+			m_atlasWidth= 0;
+			m_atlasHeight= 0;
+			m_isEncoderOnGpu= false;
+		}
+
+		m_gpuTexture.Reset();
+		m_gpuLuma.Reset();
+		m_gpuChroma.Reset();
+		m_gpuStaging.Reset();
+		m_gpuAtlas.reset();
+		m_gpu= nullptr;
+		m_isAtlasTexture= false;
+	}
+
+	bool encodeAtlasTexture(std::vector<EncodedFrame>& finished, std::string& error)
+	{
+		return m_encoder->encodeTexture(m_gpuTexture.Get(), m_nextFrameIndex, finished, error);
 	}
 
 	// Draws the atlas of these textures on the graphics card, into
@@ -526,6 +778,7 @@ private:
 		context->Unmap(m_gpuStaging.Get(), 0);
 		return true;
 	}
+#endif
 
 	// Opens the first encoder on the list that takes the atlas size. Leaves
 	// m_encoder empty, and the reasons in the stats, when none does.
@@ -554,6 +807,8 @@ private:
 			// it follows a change within a quarter of a second and its frames
 			// are no larger. The NVIDIA encoder behind Media Foundation is the
 			// other way round, so the mode is chosen for each encoder.
+			// On Linux both makers' encoders are reached through VAAPI, where
+			// no rate follows a change without the encoder being opened again.
 			settings.rateMode= name == "mf-amd" ? "pcvbr" : "cbr";
 
 			std::string error;
@@ -562,6 +817,7 @@ private:
 			if (encoder && encoder->open(settings, error))
 			{
 				m_encoder= std::move(encoder);
+				m_isEncoderOnGpu= settings.device != nullptr;
 				m_encoderKbps= settings.bitrateKbps;
 				description= m_encoder->describe();
 
@@ -607,10 +863,17 @@ private:
 	// again for another device or another size
 	GpuContext* m_gpu= nullptr;
 	std::unique_ptr<GpuAtlas> m_gpuAtlas;
+#ifdef _WIN32
 	ComPtr<ID3D11Texture2D> m_gpuTexture;
 	ComPtr<ID3D11RenderTargetView> m_gpuLuma;
 	ComPtr<ID3D11RenderTargetView> m_gpuChroma;
 	ComPtr<ID3D11Texture2D> m_gpuStaging;
+#else
+	GpuTexture m_gpuTexture;
+	GLuint m_gpuFramebuffer= 0;
+#endif
+	// The encoder was opened on m_gpu's device, and goes when the device does
+	bool m_isEncoderOnGpu= false;
 	int m_gpuAtlasWidth= 0;
 	int m_gpuAtlasHeight= 0;
 	// This call's atlas is m_gpuTexture, where otherwise it is m_atlas

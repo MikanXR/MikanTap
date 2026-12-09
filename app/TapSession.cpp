@@ -7,9 +7,11 @@
 #include "TapControl.h"
 #include "TapVideo.h"
 
+#ifdef _WIN32
 #include <windows.h>
 
 #include <timeapi.h>
+#endif
 
 #include <cstdio>
 #include <utility>
@@ -303,8 +305,10 @@ void TapSession::queueLinkState(LinkState state)
 
 void TapSession::runWorker()
 {
+#ifdef _WIN32
 	// The default timer granularity would bunch frames together.
 	timeBeginPeriod(1);
+#endif
 
 	const auto frameInterval= std::chrono::duration_cast<std::chrono::steady_clock::duration>(
 		std::chrono::duration<double>(1.0 / double(m_settings.fps > 0 ? m_settings.fps : 60)));
@@ -362,7 +366,10 @@ void TapSession::runWorker()
 	}
 
 	updateSnapshot();
+
+#ifdef _WIN32
 	timeEndPeriod(1);
+#endif
 
 	std::lock_guard<std::mutex> lock(m_snapshotMutex);
 	m_snapshot.isRunning= false;
@@ -459,14 +466,16 @@ void TapSession::followClient()
 }
 
 // The source for the mode, and for the client's target in mikanClient mode
-std::unique_ptr<CaptureSource> TapSession::makeSource() const
+std::unique_ptr<CaptureSource> TapSession::makeSource()
 {
 	if (m_settings.mode == TapMode::mikanClient)
 	{
-		return makeClientSource(m_sourceTarget, m_gpu.get());
+		// A source that is told when a frame arrives wakes the worker as a
+		// publish does.
+		return makeClientSource(m_sourceTarget, m_gpu.get(), [this] { onClientPublish(); });
 	}
 
-	return makeSpoutSenderSource(m_settings.senderName, m_gpu.get());
+	return makeSenderSource(m_settings.senderName, m_gpu.get());
 }
 
 // From here the pictures go through memory. The source goes before the
@@ -477,6 +486,12 @@ void TapSession::leaveGpu(const std::string& reason)
 	m_frame= CapturedFrame();
 	m_hasPicture= false;
 	m_previewPass.reset();
+
+	if (m_sender)
+	{
+		m_sender->releaseGpu();
+	}
+
 	m_gpu.reset();
 	m_gpuNote= reason;
 
@@ -496,8 +511,11 @@ void TapSession::capturePicture()
 		followClient();
 
 		// The three buffers of a frame are read once the client has published
-		// them, so they are of one frame.
-		if (m_proxy->takePublishes(publishedIndex, publishMicros) == 0)
+		// them, so they are of one frame. A source that tells which frame each
+		// buffer is of is read whenever it has a whole one.
+		const bool isPublished= m_proxy->takePublishes(publishedIndex, publishMicros) != 0;
+
+		if (!isPublished && !(m_source && m_source->tellsPublishedIndex()))
 		{
 			return;
 		}
@@ -513,6 +531,12 @@ void TapSession::capturePicture()
 
 		// Nothing new: the last picture stands and is sent again.
 		return;
+	}
+
+	if (m_source->tellsPublishedIndex())
+	{
+		publishedIndex= m_frame.publishedIndex;
+		publishMicros= m_frame.arrivalMicros;
 	}
 
 	m_hasPicture= true;

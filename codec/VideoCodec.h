@@ -1,12 +1,11 @@
 #pragma once
 
+#include "GpuTypes.h"
+
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
-
-struct ID3D11Device;
-struct ID3D11Texture2D;
 
 // The encoder and decoder seams. Each implementation wraps one codec API.
 
@@ -17,7 +16,8 @@ struct EncoderSettings
 	int fps= 60;
 	int bitrateKbps= 8000;
 	// How the encoder holds the bitrate: cbr, pcvbr (peak constrained), vbr, or
-	// lowdelay. Not every encoder has every mode.
+	// lowdelay. Not every encoder has every mode. The VAAPI encoder also has
+	// cqp, a fixed quality that holds no bitrate, for measuring only.
 	std::string rateMode= "cbr";
 	// Hold the rate control's buffer to this many frames of bitrate, so a
 	// keyframe cannot run far over a normal frame. 0 leaves the encoder's default.
@@ -27,7 +27,7 @@ struct EncoderSettings
 	int intraRefreshFrames= 0;
 	// The device the frames' textures are on, for an encoder that can take its
 	// frames as textures. Null for frames that only ever come from memory.
-	ID3D11Device* device= nullptr;
+	mikantap::GpuDevice* device= nullptr;
 };
 
 struct EncodedFrame
@@ -59,8 +59,10 @@ public:
 	virtual bool takesTextures() const { return false; }
 
 	// encode() for a frame that is an NV12 texture of the encoder's size on the
-	// device it was opened with. The texture is read before this returns.
-	virtual bool encodeTexture(ID3D11Texture2D* nv12, uint32_t frameIndex, std::vector<EncodedFrame>& finished,
+	// device it was opened with. The texture is read before this returns. On
+	// Linux the texture is of one channel and half as tall again as the
+	// picture, with the chroma rows under the luma rows as they lie in memory.
+	virtual bool encodeTexture(mikantap::GpuTexture* nv12, uint32_t frameIndex, std::vector<EncodedFrame>& finished,
 							   std::string& error)
 	{
 		(void)nv12;
@@ -74,8 +76,16 @@ public:
 	virtual std::string describe() const= 0;
 };
 
-// name is one of mf-soft, mf-nvidia, mf-amd, mf-intel, nvenc.
+// name is one of mf-soft, mf-nvidia, mf-amd, mf-intel, nvenc on Windows, and one
+// of soft, vaapi, nvenc on Linux.
 std::unique_ptr<VideoEncoder> createVideoEncoder(const std::string& name, std::string& error);
+
+// The encoder every machine has, which runs on the processor
+#ifdef _WIN32
+constexpr const char* k_softwareEncoderName= "mf-soft";
+#else
+constexpr const char* k_softwareEncoderName= "soft";
+#endif
 
 struct DecodedFrame
 {

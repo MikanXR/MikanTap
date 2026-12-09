@@ -14,6 +14,7 @@ add_executable(clientbench
 	DepthCodec.cpp
 	Record.cpp
 	Recording.cpp
+	${PROJECT_SOURCE_DIR}/app/CaptureStatus.cpp
 	${PROJECT_SOURCE_DIR}/app/SpoutCapture.cpp
 )
 

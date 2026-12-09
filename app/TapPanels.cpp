@@ -1,20 +1,11 @@
-#include "TapWindow.h"
+#include "TapPanels.h"
 
 #include "AppSettings.h"
-#include "SpoutCapture.h"
+#include "CaptureSource.h"
 #include "TapSession.h"
-#include "TapTheme.h"
 
-#include <imgui.h>
-#include <imgui_impl_dx11.h>
-#include <imgui_impl_win32.h>
 // The calls that build the default layout
 #include <imgui_internal.h>
-
-#include <windows.h>
-
-#include <d3d11.h>
-#include <wrl/client.h>
 
 #include <algorithm>
 #include <cstdarg>
@@ -24,16 +15,10 @@
 #include <string>
 #include <vector>
 
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-
 namespace mikantap::app
 {
-using Microsoft::WRL::ComPtr;
-
 namespace
 {
-constexpr int k_windowWidth= 720;
-constexpr int k_windowHeight= 820;
 constexpr float k_checkerSize= 12.0f;
 
 // The panels. Dear ImGui keeps the saved layout by these names.
@@ -45,194 +30,64 @@ constexpr const char* k_picturePanel= "Picture";
 constexpr float k_connectionHeightRatio= 0.33f;
 constexpr float k_pictureHeightRatio= 0.50f;
 
+// What a sender is on this system
+#ifdef _WIN32
+constexpr const char* k_senderLabel= "Spout sender";
+constexpr const char* k_senderChoice= "A Spout sender";
+constexpr const char* k_layoutFileName= "\\imgui.ini";
+#else
+constexpr const char* k_senderLabel= "PipeWire node";
+constexpr const char* k_senderChoice= "A PipeWire node";
+constexpr const char* k_layoutFileName= "/imgui.ini";
+#endif
+
 const ImVec4 k_warningColor(1.0f, 0.4f, 0.3f, 1.0f);
 
-//-- Direct3D 11 -----
-
-struct Direct3D
+// Draws the picture over a checkerboard, so its transparent parts show as such
+void drawPreview(const PreviewSurface& preview)
 {
-	ComPtr<ID3D11Device> device;
-	ComPtr<ID3D11DeviceContext> context;
-	ComPtr<IDXGISwapChain> swapChain;
-	ComPtr<ID3D11RenderTargetView> renderTarget;
-};
+	const int width= preview.getWidth();
+	const int height= preview.getHeight();
 
-Direct3D g_d3d;
-UINT g_resizeWidth= 0;
-UINT g_resizeHeight= 0;
+	if (preview.getTextureId() == ImTextureID() || width <= 0 || height <= 0)
+	{
+		ImGui::TextDisabled("No picture yet.");
+		return;
+	}
 
-void createRenderTarget()
-{
-	ComPtr<ID3D11Texture2D> backBuffer;
+	// As large as the panel allows at the picture's own shape, enlarged when
+	// the panel is the larger of the two, and centered in the room left over
+	const ImVec2 room= ImGui::GetContentRegionAvail();
 
-	g_d3d.swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer));
-	g_d3d.device->CreateRenderTargetView(backBuffer.Get(), nullptr, &g_d3d.renderTarget);
+	if (room.x < 1.0f || room.y < 1.0f)
+	{
+		return;
+	}
+
+	const float scale= std::min(room.x / float(width), room.y / float(height));
+	const ImVec2 size(float(width) * scale, float(height) * scale);
+	const ImVec2 cursor= ImGui::GetCursorScreenPos();
+	const ImVec2 origin(cursor.x + (room.x - size.x) * 0.5f, cursor.y + (room.y - size.y) * 0.5f);
+	ImDrawList* drawList= ImGui::GetWindowDrawList();
+
+	ImGui::SetCursorScreenPos(origin);
+
+	for (float y= 0.0f; y < size.y; y+= k_checkerSize)
+	{
+		for (float x= 0.0f; x < size.x; x+= k_checkerSize)
+		{
+			const bool isLight= (int(x / k_checkerSize) + int(y / k_checkerSize)) % 2 == 0;
+			const ImVec2 corner(origin.x + x, origin.y + y);
+			const ImVec2 farCorner(origin.x + std::min(x + k_checkerSize, size.x),
+								   origin.y + std::min(y + k_checkerSize, size.y));
+
+			drawList->AddRectFilled(corner, farCorner,
+									isLight ? IM_COL32(110, 110, 110, 255) : IM_COL32(70, 70, 70, 255));
+		}
+	}
+
+	ImGui::Image(ImTextureRef(preview.getTextureId()), size);
 }
-
-bool createDirect3D(HWND window)
-{
-	DXGI_SWAP_CHAIN_DESC description= {};
-	description.BufferCount= 2;
-	description.BufferDesc.Format= DXGI_FORMAT_R8G8B8A8_UNORM;
-	description.BufferUsage= DXGI_USAGE_RENDER_TARGET_OUTPUT;
-	description.OutputWindow= window;
-	description.SampleDesc.Count= 1;
-	description.Windowed= TRUE;
-	description.SwapEffect= DXGI_SWAP_EFFECT_DISCARD;
-
-	const D3D_FEATURE_LEVEL featureLevels[]= {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0};
-
-	if (FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, featureLevels, 2,
-											 D3D11_SDK_VERSION, &description, &g_d3d.swapChain, &g_d3d.device, nullptr,
-											 &g_d3d.context)))
-	{
-		return false;
-	}
-
-	createRenderTarget();
-	return true;
-}
-
-// The captured picture, as a texture ImGui can draw
-class PreviewTexture
-{
-public:
-	void update(const std::vector<uint8_t>& pixels, int width, int height)
-	{
-		if (width != m_width || height != m_height)
-		{
-			m_view.Reset();
-			m_texture.Reset();
-
-			D3D11_TEXTURE2D_DESC description= {};
-			description.Width= UINT(width);
-			description.Height= UINT(height);
-			description.MipLevels= 1;
-			description.ArraySize= 1;
-			description.Format= DXGI_FORMAT_R8G8B8A8_UNORM;
-			description.SampleDesc.Count= 1;
-			description.Usage= D3D11_USAGE_DYNAMIC;
-			description.BindFlags= D3D11_BIND_SHADER_RESOURCE;
-			description.CPUAccessFlags= D3D11_CPU_ACCESS_WRITE;
-
-			if (FAILED(g_d3d.device->CreateTexture2D(&description, nullptr, &m_texture))
-				|| FAILED(g_d3d.device->CreateShaderResourceView(m_texture.Get(), nullptr, &m_view)))
-			{
-				m_width= 0;
-				m_height= 0;
-				return;
-			}
-
-			m_width= width;
-			m_height= height;
-		}
-
-		D3D11_MAPPED_SUBRESOURCE mapped= {};
-
-		if (FAILED(g_d3d.context->Map(m_texture.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-		{
-			return;
-		}
-
-		for (int row= 0; row < height; row++)
-		{
-			std::memcpy(static_cast<uint8_t*>(mapped.pData) + size_t(row) * mapped.RowPitch,
-						pixels.data() + size_t(row) * size_t(width) * 4, size_t(width) * 4);
-		}
-
-		g_d3d.context->Unmap(m_texture.Get(), 0);
-	}
-
-	void clear()
-	{
-		m_view.Reset();
-		m_texture.Reset();
-		m_width= 0;
-		m_height= 0;
-	}
-
-	// Draws the picture over a checkerboard, so its transparent parts show as such
-	void draw() const
-	{
-		if (m_view == nullptr)
-		{
-			ImGui::TextDisabled("No picture yet.");
-			return;
-		}
-
-		// As large as the panel allows at the picture's own shape, enlarged when
-		// the panel is the larger of the two, and centered in the room left over
-		const ImVec2 room= ImGui::GetContentRegionAvail();
-
-		if (room.x < 1.0f || room.y < 1.0f)
-		{
-			return;
-		}
-
-		const float scale= std::min(room.x / float(m_width), room.y / float(m_height));
-		const ImVec2 size(float(m_width) * scale, float(m_height) * scale);
-		const ImVec2 cursor= ImGui::GetCursorScreenPos();
-		const ImVec2 origin(cursor.x + (room.x - size.x) * 0.5f, cursor.y + (room.y - size.y) * 0.5f);
-		ImDrawList* drawList= ImGui::GetWindowDrawList();
-
-		ImGui::SetCursorScreenPos(origin);
-
-		for (float y= 0.0f; y < size.y; y+= k_checkerSize)
-		{
-			for (float x= 0.0f; x < size.x; x+= k_checkerSize)
-			{
-				const bool isLight= (int(x / k_checkerSize) + int(y / k_checkerSize)) % 2 == 0;
-				const ImVec2 corner(origin.x + x, origin.y + y);
-				const ImVec2 farCorner(origin.x + std::min(x + k_checkerSize, size.x),
-									   origin.y + std::min(y + k_checkerSize, size.y));
-
-				drawList->AddRectFilled(corner, farCorner,
-										isLight ? IM_COL32(110, 110, 110, 255) : IM_COL32(70, 70, 70, 255));
-			}
-		}
-
-		ImGui::Image(ImTextureRef(ImTextureID(m_view.Get())), size);
-	}
-
-private:
-	ComPtr<ID3D11Texture2D> m_texture;
-	ComPtr<ID3D11ShaderResourceView> m_view;
-	int m_width= 0;
-	int m_height= 0;
-};
-
-LRESULT WINAPI handleWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
-{
-	if (ImGui_ImplWin32_WndProcHandler(window, message, wParam, lParam))
-	{
-		return TRUE;
-	}
-
-	switch (message)
-	{
-	case WM_SIZE:
-		if (wParam != SIZE_MINIMIZED)
-		{
-			g_resizeWidth= UINT(LOWORD(lParam));
-			g_resizeHeight= UINT(HIWORD(lParam));
-		}
-		return 0;
-	case WM_SYSCOMMAND:
-		// No Alt menu
-		if ((wParam & 0xfff0) == SC_KEYMENU)
-		{
-			return 0;
-		}
-		break;
-	case WM_DESTROY:
-		PostQuitMessage(0);
-		return 0;
-	}
-
-	return DefWindowProcW(window, message, wParam, lParam);
-}
-
-//-- The window's contents -----
 
 // A text field over a std::string
 bool inputText(const char* label, std::string& text, ImGuiInputTextFlags flags= 0)
@@ -257,6 +112,34 @@ std::string trim(const std::string& text)
 	return first == std::string::npos ? std::string() : text.substr(first, last - first + 1);
 }
 
+// Has the window let go of its graphics context for as long as this lives
+class ContextLoan
+{
+public:
+	explicit ContextLoan(WindowContext* context)
+		: m_context(context)
+	{
+		if (m_context != nullptr)
+		{
+			m_context->release();
+		}
+	}
+
+	~ContextLoan()
+	{
+		if (m_context != nullptr)
+		{
+			m_context->take();
+		}
+	}
+
+	ContextLoan(const ContextLoan&)= delete;
+	ContextLoan& operator=(const ContextLoan&)= delete;
+
+private:
+	WindowContext* m_context;
+};
+
 struct WindowState
 {
 	std::string settingsFolder;
@@ -264,14 +147,15 @@ struct WindowState
 	std::string lobbyCode;
 	std::vector<std::string> senderNames;
 	std::unique_ptr<TapSession> session;
-	PreviewTexture preview;
+	PreviewSurface* preview= nullptr;
+	WindowContext* context= nullptr;
 	uint64_t previewSerial= 0;
 	std::vector<uint8_t> previewPixels;
 };
 
 void refreshSenders(WindowState& state)
 {
-	state.senderNames= SpoutCapture::listSenders();
+	state.senderNames= listSenders();
 
 	// The last sender stays on offer, running or not.
 	if (!state.settings.lastSender.empty()
@@ -294,7 +178,7 @@ void drawSettings(WindowState& state)
 	// The fields take the panel's width less the room their labels need, and the
 	// sender's less the button beside it, so a narrow panel clips none of them
 	const ImGuiStyle& style= ImGui::GetStyle();
-	const float labelWidth= ImGui::CalcTextSize("Spout sender").x + style.ItemInnerSpacing.x;
+	const float labelWidth= ImGui::CalcTextSize(k_senderLabel).x + style.ItemInnerSpacing.x;
 	const float refreshWidth= ImGui::CalcTextSize("Refresh").x + style.FramePadding.x * 2.0f + style.ItemSpacing.x;
 
 	ImGui::BeginDisabled(isRunning);
@@ -304,9 +188,9 @@ void drawSettings(WindowState& state)
 	inputText("Your name", state.settings.displayName);
 	inputText("Lobby code", state.lobbyCode, ImGuiInputTextFlags_CharsUppercase);
 
-	// What is sent: a Spout sender's picture, or a Mikan client on this
-	// machine, which finds MikanTap where it would find an editor
-	const char* const sources[]= {"A Spout sender", "A Mikan client"};
+	// What is sent: a sender's picture, or a Mikan client on this machine,
+	// which finds MikanTap where it would find an editor
+	const char* const sources[]= {k_senderChoice, "A Mikan client"};
 	int source= state.settings.isClientMode ? 1 : 0;
 
 	if (ImGui::Combo("Send", &source, sources, 2))
@@ -326,7 +210,7 @@ void drawSettings(WindowState& state)
 
 	ImGui::SetNextItemWidth(-(labelWidth + refreshWidth));
 
-	if (ImGui::BeginCombo("Spout sender", state.settings.lastSender.c_str()))
+	if (ImGui::BeginCombo(k_senderLabel, state.settings.lastSender.c_str()))
 	{
 		for (const std::string& name : state.senderNames)
 		{
@@ -377,9 +261,12 @@ void drawConnectButton(WindowState& state)
 				settings.displayName= getComputerName();
 			}
 
-			state.session= std::make_unique<TapSession>(settings);
-			state.preview.clear();
+			state.preview->clear();
 			state.previewSerial= 0;
+
+			const ContextLoan loan(state.context);
+
+			state.session= std::make_unique<TapSession>(settings);
 		}
 
 		ImGui::EndDisabled();
@@ -389,6 +276,8 @@ void drawConnectButton(WindowState& state)
 	if (ImGui::Button("Disconnect"))
 	{
 		// Waits up to a second for the editor to answer the goodbye.
+		const ContextLoan loan(state.context);
+
 		state.session->stop();
 		state.session.reset();
 	}
@@ -640,10 +529,10 @@ void drawWindow(WindowState& state)
 
 			if (state.session->getPreview(state.previewSerial, state.previewPixels, width, height))
 			{
-				state.preview.update(state.previewPixels, width, height);
+				state.preview->update(state.previewPixels, width, height);
 			}
 
-			state.preview.draw();
+			drawPreview(*state.preview);
 		}
 		else
 		{
@@ -653,146 +542,46 @@ void drawWindow(WindowState& state)
 
 	ImGui::End();
 }
-
-int runWindowLoop()
-{
-	// Started from Explorer, the console this program has is its own, and of
-	// no use. Started from a console, it is that console, and stays.
-	DWORD consoleProcesses[2];
-	if (GetConsoleProcessList(consoleProcesses, 2) == 1)
-	{
-		FreeConsole();
-	}
-
-	ImGui_ImplWin32_EnableDpiAwareness();
-	const float scale= ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
-
-	WNDCLASSEXW windowClass= {sizeof(windowClass)};
-	windowClass.style= CS_CLASSDC;
-	windowClass.lpfnWndProc= handleWindowMessage;
-	windowClass.hInstance= GetModuleHandleW(nullptr);
-	// The icon the resource script compiles in, at the two sizes a window shows:
-	// the large one for the task switcher and the small one for the title bar.
-	windowClass.hIcon=
-		static_cast<HICON>(LoadImageW(windowClass.hInstance, L"MIKANTAP_ICON", IMAGE_ICON, GetSystemMetrics(SM_CXICON),
-									  GetSystemMetrics(SM_CYICON), LR_SHARED));
-	windowClass.hIconSm=
-		static_cast<HICON>(LoadImageW(windowClass.hInstance, L"MIKANTAP_ICON", IMAGE_ICON,
-									  GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
-	windowClass.lpszClassName= L"MikanTap";
-	RegisterClassExW(&windowClass);
-
-	HWND window=
-		CreateWindowW(windowClass.lpszClassName, L"MikanTap", WS_OVERLAPPEDWINDOW, 100, 100, int(k_windowWidth * scale),
-					  int(k_windowHeight * scale), nullptr, nullptr, windowClass.hInstance, nullptr);
-
-	if (!createDirect3D(window))
-	{
-		MessageBoxW(window, L"Direct3D 11 could not be opened.", L"MikanTap", MB_ICONERROR);
-		DestroyWindow(window);
-		UnregisterClassW(windowClass.lpszClassName, windowClass.hInstance);
-		return 1;
-	}
-
-	ShowWindow(window, SW_SHOWDEFAULT);
-	UpdateWindow(window);
-
-	WindowState state;
-	state.settingsFolder= getSettingsFolder();
-	state.settings= loadAppSettings(state.settingsFolder);
-	state.lobbyCode= state.settings.lastLobbyCode;
-	refreshSenders(state);
-
-	// ImGui keeps a pointer to the file name, so it lives as long as ImGui.
-	const std::string iniPath= state.settingsFolder.empty() ? std::string() : state.settingsFolder + "\\imgui.ini";
-
-	IMGUI_CHECKVERSION();
-	ImGui::CreateContext();
-	ImGuiIO& io= ImGui::GetIO();
-	io.IniFilename= iniPath.empty() ? nullptr : iniPath.c_str();
-	io.ConfigFlags|= ImGuiConfigFlags_NavEnableKeyboard;
-	// Both are set before the first frame, which is when the saved layout and
-	// the pulled-out panels' windows are read back
-	io.ConfigFlags|= ImGuiConfigFlags_DockingEnable;
-	io.ConfigFlags|= ImGuiConfigFlags_ViewportsEnable;
-	// A drag that starts on the picture moves nothing
-	io.ConfigWindowsMoveFromTitleBarOnly= true;
-
-	applyTapStyle();
-	loadTapFont();
-	ImGui::GetStyle().ScaleAllSizes(scale);
-	ImGui::GetStyle().FontScaleDpi= scale;
-
-	ImGui_ImplWin32_Init(window);
-	ImGui_ImplDX11_Init(g_d3d.device.Get(), g_d3d.context.Get());
-
-	bool isDone= false;
-
-	while (!isDone)
-	{
-		MSG message;
-
-		while (PeekMessageW(&message, nullptr, 0U, 0U, PM_REMOVE))
-		{
-			TranslateMessage(&message);
-			DispatchMessageW(&message);
-			isDone= isDone || message.message == WM_QUIT;
-		}
-
-		if (isDone)
-		{
-			break;
-		}
-
-		if (g_resizeWidth != 0 && g_resizeHeight != 0)
-		{
-			g_d3d.renderTarget.Reset();
-			g_d3d.swapChain->ResizeBuffers(0, g_resizeWidth, g_resizeHeight, DXGI_FORMAT_UNKNOWN, 0);
-			g_resizeWidth= 0;
-			g_resizeHeight= 0;
-			createRenderTarget();
-		}
-
-		ImGui_ImplDX11_NewFrame();
-		ImGui_ImplWin32_NewFrame();
-		ImGui::NewFrame();
-
-		drawWindow(state);
-
-		ImGui::Render();
-
-		const float clearColor[4]= {0.1f, 0.1f, 0.1f, 1.0f};
-		ID3D11RenderTargetView* renderTarget= g_d3d.renderTarget.Get();
-		g_d3d.context->OMSetRenderTargets(1, &renderTarget, nullptr);
-		g_d3d.context->ClearRenderTargetView(renderTarget, clearColor);
-		ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-
-		// The panels pulled out of the main window, each an OS window of its own
-		ImGui::UpdatePlatformWindows();
-		ImGui::RenderPlatformWindowsDefault();
-
-		g_d3d.swapChain->Present(1, 0);
-	}
-
-	if (state.session != nullptr)
-	{
-		state.session->stop();
-		state.session.reset();
-	}
-
-	saveAppSettings(state.settingsFolder, state.settings);
-	state.preview.clear();
-
-	ImGui_ImplDX11_Shutdown();
-	ImGui_ImplWin32_Shutdown();
-	ImGui::DestroyContext();
-
-	g_d3d= Direct3D();
-	DestroyWindow(window);
-	UnregisterClassW(windowClass.lpszClassName, windowClass.hInstance);
-	return 0;
-}
 } // namespace
 
-int runTapWindow() { return runWindowLoop(); }
+struct TapPanels::State : WindowState
+{
+	std::string layoutPath;
+};
+
+TapPanels::TapPanels(PreviewSurface& preview, WindowContext* context)
+	: m_state(std::make_unique<State>())
+{
+	m_state->preview= &preview;
+	m_state->context= context;
+	m_state->settingsFolder= getSettingsFolder();
+	m_state->settings= loadAppSettings(m_state->settingsFolder);
+	m_state->lobbyCode= m_state->settings.lastLobbyCode;
+	refreshSenders(*m_state);
+
+	if (!m_state->settingsFolder.empty())
+	{
+		m_state->layoutPath= m_state->settingsFolder + k_layoutFileName;
+	}
+}
+
+TapPanels::~TapPanels()= default;
+
+const std::string& TapPanels::getLayoutPath() const { return m_state->layoutPath; }
+
+void TapPanels::draw() { drawWindow(*m_state); }
+
+void TapPanels::close()
+{
+	if (m_state->session != nullptr)
+	{
+		const ContextLoan loan(m_state->context);
+
+		m_state->session->stop();
+		m_state->session.reset();
+	}
+
+	saveAppSettings(m_state->settingsFolder, m_state->settings);
+	m_state->preview->clear();
+}
 } // namespace mikantap::app

@@ -1,5 +1,7 @@
 #include "TapVideo.h"
 
+#include "GpuAtlas.h"
+
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -666,6 +668,42 @@ bool unpackClientAtlas(const uint8_t* luma, int lumaStrideBytes, const uint8_t* 
 					size_t(tileWidth) * 4);
 	}
 
+	return true;
+}
+
+// Here and not with the pass that draws the atlas, since every platform sizes
+// an atlas the same way
+bool GpuAtlas::getSize(StreamLayout layout, int colorWidth, int colorHeight, int maxPictureWidth, GpuAtlasSize& outSize)
+{
+	if (colorWidth <= 0 || colorHeight <= 0)
+	{
+		return false;
+	}
+
+	int width= colorWidth;
+	int height= colorHeight;
+	const int widest= maxPictureWidth > 0 && maxPictureWidth < k_maxPictureWidth ? maxPictureWidth : k_maxPictureWidth;
+
+	if (width > widest)
+	{
+		height= height * widest / width;
+		width= widest;
+	}
+
+	const int trim= layout == StreamLayout::client ? ~3 : ~1;
+
+	width&= trim;
+	height&= trim;
+
+	if (width <= 0 || height <= 0)
+	{
+		return false;
+	}
+
+	outSize.pictureWidth= width;
+	outSize.pictureHeight= height;
+	outSize.atlasWidth= width * 2;
+	outSize.atlasHeight= layout == StreamLayout::client ? height + height / 2 : height;
 	return true;
 }
 } // namespace mikantap

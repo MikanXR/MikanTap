@@ -2,7 +2,7 @@
 
 #include "CaptureSource.h"
 #include "ClientProxy.h"
-#include "SpoutCapture.h"
+#include "CaptureStatus.h"
 #include "TapLink.h"
 
 #include <atomic>
@@ -166,7 +166,7 @@ private:
 	// Sleeps until the next frame is due, or until the client publishes
 	void waitForNextFrame(std::chrono::steady_clock::time_point due, std::chrono::steady_clock::time_point earliest);
 	void followClient();
-	std::unique_ptr<CaptureSource> makeSource() const;
+	std::unique_ptr<CaptureSource> makeSource();
 	void leaveGpu(const std::string& reason);
 	void capturePicture();
 	void submitPicture();

@@ -26,9 +26,13 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/LibDataChannel.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/Warnings.cmake)
 
 add_subdirectory(transport)
+add_subdirectory(codec)
 
-if(WIN32)
-	add_subdirectory(codec)
+# PipeWire, which is how programs on Linux share pictures. The app reads its
+# senders through it and the test sender publishes through it.
+if(NOT WIN32)
+	find_package(PkgConfig REQUIRED)
+	pkg_check_modules(MIKANTAP_PIPEWIRE IMPORTED_TARGET GLOBAL libpipewire-0.3)
 endif()
 
 # The test picture, which only the tools, the app's capture check and the tests use
@@ -42,6 +46,8 @@ if(MIKANTAP_BUILD_TOOLS)
 	if(WIN32)
 		add_subdirectory(tools/spoutpattern)
 		add_subdirectory(tools/clientbench)
+	elseif(TARGET PkgConfig::MIKANTAP_PIPEWIRE)
+		add_subdirectory(tools/pwpattern)
 	endif()
 endif()
 

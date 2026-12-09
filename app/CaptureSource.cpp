@@ -2,6 +2,8 @@
 
 #include "GpuAtlas.h"
 
+// Where a session's pictures come from on Windows: Spout senders.
+
 #include <cstring>
 #include <utility>
 
@@ -147,13 +149,18 @@ private:
 };
 } // namespace
 
-std::unique_ptr<CaptureSource> makeSpoutSenderSource(const std::string& senderName, GpuContext* gpu)
+std::vector<std::string> listSenders() { return SpoutCapture::listSenders(); }
+
+std::unique_ptr<CaptureSource> makeSenderSource(const std::string& senderName, GpuContext* gpu)
 {
 	return std::make_unique<SpoutSenderSource>(senderName, gpu);
 }
 
-std::unique_ptr<CaptureSource> makeClientSource(const ClientTarget& target, GpuContext* gpu)
+std::unique_ptr<CaptureSource> makeClientSource(const ClientTarget& target, GpuContext* gpu,
+												std::function<void()> onFrameArrived)
 {
+	// A Spout sender tells nobody when it has a new frame.
+	(void)onFrameArrived;
 	return std::make_unique<ClientSource>(target, gpu);
 }
 } // namespace mikantap::app
