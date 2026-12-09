@@ -22,6 +22,8 @@ struct HeadlessOptions
 	// Copy every picture to memory and build the atlas there, where the
 	// default captures to textures and builds it on the graphics card
 	bool useProcessorAtlas= false;
+	// A file that gets one row for each frame sent. Empty writes none.
+	std::string frameLogPath;
 	// 0 runs until Ctrl+C
 	int seconds= 0;
 };

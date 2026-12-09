@@ -1,5 +1,6 @@
 #include "TapSession.h"
 
+#include "Clock.h"
 #include "GeometryServer.h"
 #include "GpuAtlas.h"
 #include "RelaySignaling.h"
@@ -10,6 +11,7 @@
 
 #include <timeapi.h>
 
+#include <cstdio>
 #include <utility>
 
 namespace mikantap::app
@@ -30,6 +32,14 @@ constexpr int k_previewWidth= 640;
 // How long a session waits before it tries again a lobby whose editor is
 // away. The relay takes 30 joins a minute from one address.
 constexpr auto k_editorAwayRetryInterval= std::chrono::seconds(5);
+
+// How long a client's last frame stands before it is sent again. The other
+// end reads a stream with no frame for 300 ms as a failing link.
+constexpr auto k_clientRepeatInterval= std::chrono::milliseconds(100);
+
+// How often the frame log is written out to its file, so a run that is killed
+// leaves all but its last second
+constexpr int64_t k_frameLogFlushMicros= 1000000;
 } // namespace
 
 const char* describeLinkState(LinkState state, bool isAwaitingAccept)
@@ -112,11 +122,26 @@ TapSession::TapSession(const TapSessionSettings& settings)
 		const auto send= [this](const std::string& message) { return sendToEditor(message); };
 
 		m_geometry= std::make_unique<GeometryServer>(send);
-		m_proxy= std::make_unique<ClientProxy>(m_settings.clientPort, m_geometry->getPort(), send);
+		m_proxy= std::make_unique<ClientProxy>(m_settings.clientPort, m_geometry->getPort(), send,
+											   [this] { onClientPublish(); });
 	}
 	else
 	{
 		m_source= makeSource();
+	}
+
+	if (!m_settings.frameLogPath.empty())
+	{
+		m_frameLog.open(m_settings.frameLogPath, std::ios::out | std::ios::trunc);
+
+		if (m_frameLog.is_open())
+		{
+			m_frameLog << "tap_index,published_index,publish_us,submit_us,sent_us,encode_ms,is_new\n";
+		}
+		else
+		{
+			std::fprintf(stderr, "the frame log %s could not be opened\n", m_settings.frameLogPath.c_str());
+		}
 	}
 
 	{
@@ -241,6 +266,35 @@ bool TapSession::getPreview(uint64_t& inOutSerial, std::vector<uint8_t>& outPixe
 	return true;
 }
 
+void TapSession::onClientPublish()
+{
+	{
+		std::lock_guard<std::mutex> lock(m_wakeMutex);
+		m_isPublishWaiting= true;
+	}
+
+	m_wakeCondition.notify_one();
+}
+
+void TapSession::waitForNextFrame(std::chrono::steady_clock::time_point due,
+								  std::chrono::steady_clock::time_point earliest)
+{
+	bool isWoken= false;
+
+	{
+		std::unique_lock<std::mutex> lock(m_wakeMutex);
+
+		isWoken= m_wakeCondition.wait_until(lock, due, [this] { return m_isPublishWaiting; });
+		m_isPublishWaiting= false;
+	}
+
+	// A client that publishes faster than the frame rate is held near it.
+	if (isWoken)
+	{
+		std::this_thread::sleep_until(earliest < due ? earliest : due);
+	}
+}
+
 void TapSession::queueLinkState(LinkState state)
 {
 	std::lock_guard<std::mutex> lock(m_eventMutex);
@@ -254,30 +308,58 @@ void TapSession::runWorker()
 
 	const auto frameInterval= std::chrono::duration_cast<std::chrono::steady_clock::duration>(
 		std::chrono::duration<double>(1.0 / double(m_settings.fps > 0 ? m_settings.fps : 60)));
+	// A published frame is sent at once, but no sooner after the last than
+	// this, which leaves room for a client whose frames come unevenly.
+	const auto shortestInterval= frameInterval * 3 / 4;
+	// A Spout sender's picture goes every frame, new or not. A client's frame
+	// goes when it is published, and again only when none has followed it
+	// for a while, so the other end decodes little that it has already seen.
+	const bool isClient= m_settings.mode == TapMode::mikanClient;
+	const auto repeatInterval=
+		isClient ? std::chrono::duration_cast<std::chrono::steady_clock::duration>(k_clientRepeatInterval)
+				 : frameInterval;
 	auto due= std::chrono::steady_clock::now();
+	auto repeatDue= due;
+	auto earliest= due;
 
 	while (!m_isStopping.load())
 	{
+		const auto start= std::chrono::steady_clock::now();
+		const bool isDue= start >= due;
+
 		handleLinkStates();
 		waitForEditor();
 		capturePicture();
-		submitPicture();
-		updateSnapshot();
 
-		// A worker that fell far behind starts again from now rather than
-		// rushing through the frames it missed.
-		due+= frameInterval;
-		const auto now= std::chrono::steady_clock::now();
-
-		if (due < now - frameInterval)
+		if (isClient ? m_isFrameNew || start >= repeatDue : isDue)
 		{
-			due= now;
+			submitPicture();
+			earliest= start + shortestInterval;
+			repeatDue= start + repeatInterval;
 		}
 
-		std::this_thread::sleep_until(due);
+		if (isDue)
+		{
+			// A worker that fell far behind starts again from now rather
+			// than rushing through the frames it missed.
+			due+= frameInterval;
+
+			if (due < start)
+			{
+				due= start + frameInterval;
+			}
+		}
+
+		updateSnapshot();
+		waitForNextFrame(due, earliest);
 	}
 
 	m_sender->close();
+
+	if (m_frameLog.is_open())
+	{
+		m_frameLog.flush();
+	}
 
 	updateSnapshot();
 	timeEndPeriod(1);
@@ -302,6 +384,13 @@ void TapSession::handleLinkStates()
 		if (state == LinkState::connected)
 		{
 			m_hasConnected= true;
+
+			// Ahead of anything the client sends, so the editor knows before
+			// the client asks for its camera
+			if (m_settings.mode == TapMode::mikanClient)
+			{
+				m_sender->sendMessage(formatControlMessage(k_controlVerbCan, {k_controlAbilityPair}));
+			}
 		}
 
 		// The lobby was entered, so the editor is there.
@@ -399,13 +488,16 @@ void TapSession::leaveGpu(const std::string& reason)
 
 void TapSession::capturePicture()
 {
+	int64_t publishedIndex= -1;
+	int64_t publishMicros= 0;
+
 	if (m_proxy)
 	{
 		followClient();
 
 		// The three buffers of a frame are read once the client has published
 		// them, so they are of one frame.
-		if (m_proxy->takePublishes() == 0)
+		if (m_proxy->takePublishes(publishedIndex, publishMicros) == 0)
 		{
 			return;
 		}
@@ -425,6 +517,8 @@ void TapSession::capturePicture()
 
 	m_hasPicture= true;
 	m_isFrameNew= true;
+	m_framePublishedIndex= publishedIndex;
+	m_framePublishMicros= publishMicros;
 	m_pictureSerial++;
 
 	updatePreview();
@@ -437,6 +531,46 @@ void TapSession::submitPicture()
 		return;
 	}
 
+	if (!m_frameLog.is_open())
+	{
+		sendPicture();
+		m_isFrameNew= false;
+		return;
+	}
+
+	const bool isNew= m_isFrameNew;
+	const uint64_t framesBefore= m_sender->getStats().framesEncoded;
+	const int64_t submitMicros= nowMicros();
+
+	sendPicture();
+	m_isFrameNew= false;
+
+	const int64_t sentMicros= nowMicros();
+	const TapSenderStats stats= m_sender->getStats();
+
+	// A submit that sent nothing gets no row.
+	if (stats.framesEncoded != framesBefore)
+	{
+		char row[160];
+		const int length= std::snprintf(row, sizeof(row), "%u,%lld,%lld,%lld,%lld,%.3f,%d\n", stats.lastFrameIndex,
+										(long long)m_framePublishedIndex, (long long)m_framePublishMicros,
+										(long long)submitMicros, (long long)sentMicros, stats.encodeMs, isNew ? 1 : 0);
+
+		if (length > 0)
+		{
+			m_frameLog.write(row, length);
+		}
+	}
+
+	if (sentMicros - m_frameLogFlushMicros >= k_frameLogFlushMicros)
+	{
+		m_frameLog.flush();
+		m_frameLogFlushMicros= sentMicros;
+	}
+}
+
+void TapSession::sendPicture()
+{
 	if (m_frame.colorTexture != nullptr && m_gpu)
 	{
 		const bool isClient= m_settings.mode == TapMode::mikanClient;
@@ -446,7 +580,8 @@ void TapSession::submitPicture()
 
 		m_isFrameNew= false;
 
-		if (!m_sender->submitTextures(*m_gpu, sources, isClient ? k_clientFitWidth : 0, isChanged))
+		if (!m_sender->submitTextures(*m_gpu, sources, isClient ? k_clientFitWidth : 0, isChanged,
+									  m_framePublishedIndex))
 		{
 			leaveGpu(m_sender->getStats().gpuError);
 		}
@@ -478,7 +613,7 @@ void TapSession::submitPicture()
 			RgbaPictureView{m_frame.shadow.data(), m_frame.shadowWidth, m_frame.shadowHeight, m_frame.shadowWidth * 4};
 	}
 
-	m_sender->submitClientPicture(frame);
+	m_sender->submitClientPicture(frame, m_framePublishedIndex);
 }
 
 void TapSession::updateSnapshot()

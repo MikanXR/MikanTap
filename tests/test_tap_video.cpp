@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -537,6 +538,9 @@ void testClientPictures()
 	}
 
 	CHECK(hasPicture);
+	// A client sender tells the index, and a frame submitted with none is
+	// published under -1.
+	CHECK(received.hasPublishedIndex && received.publishedIndex == -1);
 	CHECK(received.color.width == k_width && received.color.height == k_height);
 	CHECK(received.depth.width == k_width / 2 && received.depth.height == k_height / 2);
 	CHECK(received.shadow.width == k_width / 2 && received.shadow.height == k_height / 2);
@@ -578,6 +582,102 @@ void testClientPictures()
 	CHECK(receiver.tap->getStats().decodeErrors == 0);
 }
 
+// The index a client's frame was published under crosses with it. Taken in
+// order, every frame comes once, and a frame sent again is not a new one.
+void testPublishedIndex()
+{
+	std::printf("a client's frames under the index they were published with\n");
+
+	constexpr int k_width= 320;
+	constexpr int k_height= 180;
+	constexpr int64_t k_firstIndex= 5000;
+	constexpr int k_frames= 120;
+
+	InMemorySignalingHub hub;
+	Receiver receiver;
+	Sender sender;
+
+	openPair(hub, receiver, sender, StreamLayout::client, StreamLayout::client);
+
+	CHECK(waitFor([&] { return sender.tap->getStats().link.state == LinkState::connected; }, k_connectTimeoutMs));
+	CHECK(waitFor([&] { return receiver.tap->getStats().link.state == LinkState::connected; }, k_connectTimeoutMs));
+
+	std::vector<uint8_t> color(size_t(k_width) * size_t(k_height) * 4, 255);
+	ClientPictureView view;
+	view.color= RgbaPictureView{color.data(), k_width, k_height, k_width * 4};
+
+	std::vector<int64_t> taken;
+	ClientPicture received;
+	const auto takeAll= [&]
+	{
+		while (receiver.tap->takeNextClientPicture(received))
+		{
+			CHECK(received.hasPublishedIndex);
+			CHECK(received.color.width == k_width && received.color.height == k_height);
+			taken.push_back(received.publishedIndex);
+		}
+	};
+	const auto start= std::chrono::steady_clock::now();
+
+	// Each frame is submitted twice, as a client at half the tap's rate has
+	// its frames sent, and its brightness says which frame it is.
+	for (int submit= 0; submit < k_frames * 2; submit++)
+	{
+		const int frame= submit / 2;
+
+		std::this_thread::sleep_until(start + std::chrono::microseconds(int64_t(submit) * 1000000 / k_fps));
+		std::memset(color.data(), 40 + frame % 160, color.size());
+		sender.tap->submitClientPicture(view, k_firstIndex + frame);
+		takeAll();
+	}
+
+	CHECK(waitFor(
+		[&]
+		{
+			takeAll();
+			return !taken.empty() && taken.back() == k_firstIndex + k_frames - 1;
+		},
+		3000));
+
+	bool isInOrder= !taken.empty();
+
+	for (size_t index= 1; index < taken.size(); index++)
+	{
+		isInOrder= isInOrder && taken[index] == taken[index - 1] + 1;
+	}
+
+	std::printf("  %zu frames taken of %d published, the first under %lld, %llu dropped untaken\n", taken.size(),
+				k_frames, taken.empty() ? -1ll : (long long)taken.front(),
+				(unsigned long long)receiver.tap->getStats().picturesDropped);
+
+	// None twice and none skipped from the first that arrived whole
+	CHECK(isInOrder);
+	CHECK(taken.size() > size_t(k_frames) * 3 / 4);
+	CHECK(receiver.tap->getStats().picturesDropped == 0);
+	CHECK(receiver.tap->getStats().decodeErrors == 0);
+
+	// Nothing is left, for either way of taking.
+	CHECK(!receiver.tap->takeNextClientPicture(received));
+	CHECK(!receiver.tap->takeNewestClientPicture(false, 0, received));
+
+	// A caller that takes nothing is left with the newest few.
+	for (int submit= 0; submit < 40; submit++)
+	{
+		std::this_thread::sleep_for(std::chrono::microseconds(1000000 / k_fps));
+		std::memset(color.data(), 40 + submit % 160, color.size());
+		sender.tap->submitClientPicture(view, k_firstIndex + k_frames + submit);
+	}
+
+	const int64_t lastIndex= k_firstIndex + k_frames + 39;
+
+	CHECK(waitFor([&] { return receiver.tap->getStats().picturesDropped >= 30; }, 3000));
+	std::this_thread::sleep_for(std::chrono::milliseconds(300));
+	taken.clear();
+	takeAll();
+	CHECK(taken.size() == 4);
+	CHECK(taken.size() == 4 && taken.front() == lastIndex - 3 && taken.back() == lastIndex);
+}
+
 // A tap that sends pictures cannot join an editor that waits for a client:
 // the two say so at the hello and the link ends.
 void testLayoutMismatch()
@@ -601,6 +701,7 @@ int main()
 	testPictures();
 	testNoEncoder();
 	testClientPictures();
+	testPublishedIndex();
 	testLayoutMismatch();
 	return finishTests("test_tap_video");
 }

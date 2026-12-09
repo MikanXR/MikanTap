@@ -42,7 +42,8 @@ public:
 
 	void join(const std::string& lobbyCode) { start(lobbyCode); }
 
-	void sendFrame(const uint8_t* accessUnit, size_t size, uint32_t frameIndex, bool isKeyframe) override
+	void sendFrame(const uint8_t* accessUnit, size_t size, uint32_t frameIndex, bool isKeyframe,
+				   const int64_t* publishedIndex) override
 	{
 		if (accessUnit == nullptr || size == 0)
 		{
@@ -53,6 +54,11 @@ public:
 		std::vector<uint8_t> tagged(accessUnit, accessUnit + size);
 
 		spliceFrameTag(tagged, frameIndex, sendMicros);
+
+		if (publishedIndex != nullptr)
+		{
+			splicePublishedIndex(tagged, *publishedIndex);
+		}
 
 		std::lock_guard<std::mutex> lock(m_mediaMutex);
 

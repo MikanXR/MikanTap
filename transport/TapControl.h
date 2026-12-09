@@ -15,6 +15,11 @@
 //   get <id> <path>                      the tap asks for a file the editor serves
 //   part <id> <index> <count> <base64>   one chunk of that file, in order from 0
 //   fail <id> <reason...>                the editor has no such file to give
+//   can <ability>                        the tap says what it can do, once connected
+//
+// An end passes over a message whose verb it does not know. The one ability so
+// far is "pair": the tap sends each of a client's frames with the index the
+// client published it under, so the editor may send that client frame events.
 
 namespace mikantap
 {
@@ -39,6 +44,9 @@ bool parseControlMessage(const std::string& message, size_t maxWords, ControlMes
 std::string encodeBase64(const uint8_t* data, size_t size);
 // False when the text is not base64
 bool decodeBase64(const std::string& text, std::vector<uint8_t>& outData);
+
+constexpr const char* k_controlVerbCan= "can";
+constexpr const char* k_controlAbilityPair= "pair";
 
 // The largest piece of a file one part message carries, before base64. A
 // message stays well under what a data channel takes in one piece.

@@ -17,6 +17,11 @@ namespace
 // to catch up by being handed more.
 constexpr size_t k_maxQueuedFrames= 30;
 
+// How many decoded pictures wait for a caller that takes them in order. The
+// editor takes them every frame of its own, so more than this waiting is a
+// caller that stopped.
+constexpr size_t k_maxHeldPictures= 4;
+
 // How much of each new timing goes into the running average
 constexpr double k_timingBlend= 1.0 / 16.0;
 
@@ -133,7 +138,8 @@ public:
 			return false;
 		}
 
-		outPicture= m_newest.color;
+		outPicture= m_pictures.back().color;
+		forgetAllButNewest();
 		return true;
 	}
 
@@ -146,7 +152,23 @@ public:
 			return false;
 		}
 
-		outPicture= m_newest;
+		outPicture= m_pictures.back();
+		forgetAllButNewest();
+		return true;
+	}
+
+	bool takeNextClientPicture(ClientPicture& outPicture) override
+	{
+		std::lock_guard<std::mutex> lock(m_pictureMutex);
+
+		if (m_pictures.empty())
+		{
+			return false;
+		}
+
+		// The caller's last picture goes back to be filled again.
+		std::swap(outPicture, m_pictures.front());
+		recycleOldest();
 		return true;
 	}
 
@@ -165,9 +187,10 @@ public:
 
 		std::lock_guard<std::mutex> lock(m_pictureMutex);
 		stats.decodeMs= m_decodeMs;
-		stats.pictureWidth= m_newest.color.width;
-		stats.pictureHeight= m_newest.color.height;
+		stats.pictureWidth= m_pictureWidth;
+		stats.pictureHeight= m_pictureHeight;
 		stats.decodeErrors= m_decodeErrors;
+		stats.picturesDropped= m_picturesDropped;
 		return stats;
 	}
 
@@ -186,13 +209,37 @@ private:
 	{
 		uint32_t frameIndex= 0;
 		bool isShowable= false;
+		bool hasPublishedIndex= false;
+		int64_t publishedIndex= -1;
 	};
 
 	// Called with m_pictureMutex held. Frame indices wrap, so newer is a
 	// signed distance.
 	bool isNewestNewer(bool hasLastFrameIndex, uint32_t lastFrameIndex) const
 	{
-		return m_hasNewest && !(hasLastFrameIndex && int32_t(m_newest.color.frameIndex - lastFrameIndex) <= 0);
+		return !m_pictures.empty()
+			   && !(hasLastFrameIndex && int32_t(m_pictures.back().color.frameIndex - lastFrameIndex) <= 0);
+	}
+
+	// Drops the oldest held picture and keeps its storage for the next one
+	// decoded. Called with m_pictureMutex held.
+	void recycleOldest()
+	{
+		if (m_sparePictures.size() < k_maxHeldPictures)
+		{
+			m_sparePictures.push_back(std::move(m_pictures.front()));
+		}
+
+		m_pictures.pop_front();
+	}
+
+	// Called with m_pictureMutex held
+	void forgetAllButNewest()
+	{
+		while (m_pictures.size() > 1)
+		{
+			recycleOldest();
+		}
 	}
 
 	void runDecoding()
@@ -205,6 +252,11 @@ private:
 		std::deque<FedFrame> fedFrames;
 		std::vector<DecodedFrame> decoded;
 		ClientPicture unpacked;
+		// The last picture handed on, which a repeat is told by
+		bool hasLastShown= false;
+		FedFrame lastShown;
+		int lastShownWidth= 0;
+		int lastShownHeight= 0;
 		// True from a frame the decoder did not get, or refused, until the
 		// next keyframe: what it returns in between is not to be shown. The
 		// link is told too, so it asks the tap for that keyframe, but frames
@@ -243,7 +295,8 @@ private:
 				isAwaitingKeyframe= false;
 			}
 
-			fedFrames.push_back(FedFrame{frame.info.frameIndex, frame.info.isShowable && !isAwaitingKeyframe});
+			fedFrames.push_back(FedFrame{frame.info.frameIndex, frame.info.isShowable && !isAwaitingKeyframe,
+										 frame.info.hasPublishedIndex, frame.info.publishedIndex});
 
 			// A decoder that holds pictures back never holds this many.
 			if (fedFrames.size() > k_maxQueuedFrames)
@@ -274,7 +327,7 @@ private:
 
 			for (const DecodedFrame& picture : decoded)
 			{
-				bool isShowable= false;
+				FedFrame shown;
 
 				while (!fedFrames.empty())
 				{
@@ -289,12 +342,23 @@ private:
 
 					if (fed.frameIndex == picture.frameIndex)
 					{
-						isShowable= fed.isShowable;
+						shown= fed;
 						break;
 					}
 				}
 
-				if (!isShowable)
+				if (!shown.isShowable)
+				{
+					continue;
+				}
+
+				// The sender sends its last picture again while it has no new
+				// one. Under an index that is the picture already here.
+				const bool isRepeat= shown.hasPublishedIndex && shown.publishedIndex >= 0 && hasLastShown
+									 && lastShown.hasPublishedIndex && lastShown.publishedIndex == shown.publishedIndex
+									 && lastShownWidth == picture.width && lastShownHeight == picture.height;
+
+				if (isRepeat)
 				{
 					continue;
 				}
@@ -314,11 +378,33 @@ private:
 				}
 
 				unpacked.color.frameIndex= picture.frameIndex;
+				unpacked.hasPublishedIndex= shown.hasPublishedIndex;
+				unpacked.publishedIndex= shown.publishedIndex;
+				hasLastShown= true;
+				lastShown= shown;
+				lastShownWidth= picture.width;
+				lastShownHeight= picture.height;
 
-				// The swap leaves the last picture's storage here for the next one.
 				std::lock_guard<std::mutex> lock(m_pictureMutex);
-				std::swap(m_newest, unpacked);
-				m_hasNewest= true;
+
+				m_pictureWidth= unpacked.color.width;
+				m_pictureHeight= unpacked.color.height;
+				m_pictures.push_back(std::move(unpacked));
+
+				if (m_pictures.size() > k_maxHeldPictures)
+				{
+					recycleOldest();
+					m_picturesDropped++;
+				}
+
+				// A picture given up earlier lends its storage to the next one.
+				unpacked= ClientPicture();
+
+				if (!m_sparePictures.empty())
+				{
+					unpacked= std::move(m_sparePictures.back());
+					m_sparePictures.pop_back();
+				}
 			}
 
 			std::lock_guard<std::mutex> lock(m_pictureMutex);
@@ -340,8 +426,13 @@ private:
 
 	// Held only to copy or swap, never while decoding
 	mutable std::mutex m_pictureMutex;
-	ClientPicture m_newest;
-	bool m_hasNewest= false;
+	// The pictures not yet taken in order, oldest first, and the storage of
+	// ones given up
+	std::deque<ClientPicture> m_pictures;
+	std::vector<ClientPicture> m_sparePictures;
+	int m_pictureWidth= 0;
+	int m_pictureHeight= 0;
+	uint64_t m_picturesDropped= 0;
 	double m_decodeMs= 0.0;
 	uint64_t m_decodeErrors= 0;
 

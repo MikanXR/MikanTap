@@ -97,6 +97,11 @@ struct ClientPicture
 	RgbaPicture color;
 	RgbaPicture depth;
 	RgbaPicture shadow;
+	// The index the client published the frame under, when the sending end
+	// tells it: the video frame the client rendered it for, or -1 from a
+	// client that runs free. A sender that does not tell leaves has false.
+	bool hasPublishedIndex= false;
+	int64_t publishedIndex= -1;
 };
 
 // The client API's packing of a normalized depth across four bytes
@@ -146,6 +151,11 @@ struct TapSenderStats
 	// Why no encoder could be opened. Empty when one is open.
 	std::string encoderError;
 	double encodeMs= 0.0;
+	// How many pictures were encoded for sending, and the frame index the last
+	// of them goes out under. A submit that leaves the count as it was sent
+	// nothing.
+	uint64_t framesEncoded= 0;
+	uint32_t lastFrameIndex= 0;
 	int pictureWidth= 0;
 	int pictureHeight= 0;
 	// The last atlas was built on the graphics card, from textures
@@ -182,8 +192,10 @@ public:
 	virtual void submitPicture(const RgbaPictureView& picture)= 0;
 
 	// The same for a sender whose layout is client: the frame to send now.
-	// Each does nothing on a sender of the other layout.
-	virtual void submitClientPicture(const ClientPictureView& picture)= 0;
+	// Each does nothing on a sender of the other layout. publishedIndex is the
+	// index the client published the frame under, -1 when it gave none, and
+	// crosses with the frame. A frame sent again goes with the index it had.
+	virtual void submitClientPicture(const ClientPictureView& picture, int64_t publishedIndex= -1)= 0;
 
 	// The picture or the client's frame to send now, as textures on gpu's
 	// device, for a sender of either layout. The atlas is built on the graphics
@@ -192,9 +204,10 @@ public:
 	// textures hold what they held at the last call, and the last atlas is then
 	// sent again as it is. Call it from the thread that uses gpu's context.
 	// False when the graphics card cannot build the atlas, with the reason in
-	// the stats: the pictures then have to come as pixels.
-	virtual bool submitTextures(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth,
-								bool isChanged)= 0;
+	// the stats: the pictures then have to come as pixels. publishedIndex is
+	// as for submitClientPicture, and is left out of a picture sender's stream.
+	virtual bool submitTextures(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
+								int64_t publishedIndex= -1)= 0;
 
 	// False unless the link is connected
 	virtual bool sendMessage(const std::string& message)= 0;
@@ -213,6 +226,9 @@ struct TapReceiverStats
 	uint64_t decodeErrors= 0;
 	// Frames skipped because the decoder fell behind
 	uint64_t framesSkipped= 0;
+	// Pictures that were decoded and then dropped because nobody took them
+	// while newer ones filled the few that are held
+	uint64_t picturesDropped= 0;
 };
 
 // The editor's end. Every callback runs on a thread the receiver owns, never
@@ -254,6 +270,15 @@ public:
 	// The same, with the frame's depth and shadow. On a receiver whose layout
 	// is picture those two come back empty.
 	virtual bool takeNewestClientPicture(bool hasLastFrameIndex, uint32_t lastFrameIndex, ClientPicture& outPicture)= 0;
+
+	// Takes the oldest picture not yet taken, so that a caller who asks until
+	// it is told false gets every picture once and in the order they were
+	// sent. The receiver holds only a few, and drops the oldest when the
+	// caller falls behind. A picture that says again what the one before it
+	// said, which is one with the same published index, is never held. A
+	// picture taken here is gone from the takeNewest calls too, and each of
+	// those forgets every picture older than the newest.
+	virtual bool takeNextClientPicture(ClientPicture& outPicture)= 0;
 
 	// False unless the link is connected
 	virtual bool sendMessage(const std::string& message)= 0;

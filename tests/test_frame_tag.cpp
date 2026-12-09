@@ -136,6 +136,86 @@ void testNoTag()
 	const std::vector<uint8_t> otherSei= {0, 0, 0, 1, k_nalSei, 5, 4, 1, 2, 3, 4, 0x80};
 	CHECK(!readFrameTag(otherSei.data(), otherSei.size(), frameIndex, sendMicros));
 }
+void checkPublishedIndexRoundTrip(int64_t publishedIndex)
+{
+	const std::vector<uint8_t> unit= buildPublishedIndex(publishedIndex);
+	const std::vector<NalUnit> units= splitAnnexB(unit.data(), unit.size());
+
+	CHECK(units.size() == 1);
+	CHECK(!units.empty() && units[0].type() == k_nalSei);
+	CHECK(!units.empty() && !hasForbiddenRun(units[0]));
+
+	int64_t readIndex= ~publishedIndex;
+
+	CHECK(readPublishedIndex(unit.data(), unit.size(), readIndex));
+	CHECK(readIndex == publishedIndex);
+}
+
+void testPublishedIndex()
+{
+	checkPublishedIndexRoundTrip(-1);
+	checkPublishedIndexRoundTrip(0);
+	checkPublishedIndexRoundTrip(1);
+	checkPublishedIndexRoundTrip(0x0000000300000001ll);
+	checkPublishedIndexRoundTrip(0x0100000000000000ll);
+	checkPublishedIndexRoundTrip(0x7FFFFFFFFFFFFFFFll);
+
+	// Beside the frame tag, each is read as itself and neither as the other.
+	std::vector<uint8_t> accessUnit= join({k_sps, k_pps, k_idrSlice});
+
+	spliceFrameTag(accessUnit, 7, 123456);
+	splicePublishedIndex(accessUnit, 9001);
+
+	const std::vector<NalUnit> units= splitAnnexB(accessUnit.data(), accessUnit.size());
+
+	// The tag comes first, where a reader that knows only the tag looks.
+	CHECK(units.size() == 5);
+
+	if (units.size() == 5)
+	{
+		CHECK(units[0].type() == k_nalSps);
+		CHECK(units[1].type() == k_nalPps);
+		CHECK(units[2].type() == k_nalSei);
+		CHECK(units[3].type() == k_nalSei);
+		CHECK(units[4].type() == k_nalIdrSlice);
+		CHECK(units[4].size == k_idrSlice.size() - 3);
+
+		uint32_t tagIndex= 0;
+		int64_t sendMicros= 0;
+
+		// The first of the two units alone is the tag.
+		CHECK(readFrameTag(units[2].data - 4, units[2].size + 4, tagIndex, sendMicros));
+	}
+
+	uint32_t frameIndex= 0;
+	int64_t sendMicros= 0;
+	int64_t publishedIndex= 0;
+
+	CHECK(readFrameTag(accessUnit.data(), accessUnit.size(), frameIndex, sendMicros));
+	CHECK(frameIndex == 7 && sendMicros == 123456);
+	CHECK(readPublishedIndex(accessUnit.data(), accessUnit.size(), publishedIndex));
+	CHECK(publishedIndex == 9001);
+
+	// The other order reads the same, which is what a reader that passes
+	// over messages it does not know comes to.
+	std::vector<uint8_t> otherOrder= k_slice;
+
+	splicePublishedIndex(otherOrder, -1);
+	spliceFrameTag(otherOrder, 8, 5);
+	CHECK(readFrameTag(otherOrder.data(), otherOrder.size(), frameIndex, sendMicros));
+	CHECK(frameIndex == 8 && sendMicros == 5);
+	CHECK(readPublishedIndex(otherOrder.data(), otherOrder.size(), publishedIndex));
+	CHECK(publishedIndex == -1);
+
+	// A stream with the tag alone has no published index, and what the
+	// caller held is left as it was.
+	std::vector<uint8_t> tagOnly= k_slice;
+
+	spliceFrameTag(tagOnly, 9, 5);
+	publishedIndex= -1;
+	CHECK(!readPublishedIndex(tagOnly.data(), tagOnly.size(), publishedIndex));
+	CHECK(publishedIndex == -1);
+}
 } // namespace
 
 int main()
@@ -144,5 +224,6 @@ int main()
 	testSpliceIntoKeyframe();
 	testSpliceIntoPlainFrame();
 	testNoTag();
+	testPublishedIndex();
 	return finishTests("test_frame_tag");
 }

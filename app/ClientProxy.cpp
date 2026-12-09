@@ -1,5 +1,7 @@
 #include "ClientProxy.h"
 
+#include "Clock.h"
+
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
 
@@ -71,10 +73,11 @@ const Json& getObject(const Json& object, const char* key)
 }
 } // namespace
 
-ClientProxy::ClientProxy(int port, int httpPort, SendToEditor sendToEditor)
+ClientProxy::ClientProxy(int port, int httpPort, SendToEditor sendToEditor, OnPublish onPublish)
 	: m_port(port)
 	, m_httpPort(httpPort)
 	, m_sendToEditor(std::move(sendToEditor))
+	, m_onPublish(std::move(onPublish))
 {
 	m_status.port= port;
 }
@@ -133,7 +136,7 @@ void ClientProxy::setEditorPresent(bool isPresent)
 		m_isClientGreeted= false;
 		m_isClientInitialized= false;
 		m_connectedEvent.clear();
-		m_untakenPublishes= 0;
+		clearUntakenPublishes();
 		m_status.isListening= false;
 		m_status.hasClient= false;
 		m_status.clientId.clear();
@@ -229,6 +232,8 @@ void ClientProxy::greetClient()
 
 void ClientProxy::onClientMessage(const std::shared_ptr<rtc::WebSocket>& socket, const std::string& message)
 {
+	bool isPublish= false;
+
 	{
 		std::lock_guard<std::mutex> lock(m_mutex);
 
@@ -267,12 +272,25 @@ void ClientProxy::onClientMessage(const std::shared_ptr<rtc::WebSocket>& socket,
 			}
 			else if (method == k_publishRequest)
 			{
+				// The video frame the client rendered for. A client that runs
+				// free gives -1, and so does a request without one.
+				const auto frameIndex= params.find("frame_index");
+
+				isPublish= true;
 				m_status.publishes++;
 				m_untakenPublishes++;
+				m_untakenFrameIndex=
+					frameIndex != params.end() && frameIndex->is_number_integer() ? frameIndex->get<int64_t>() : -1;
+				m_untakenPublishMicros= nowMicros();
 			}
 		}
 
 		m_status.requestsForwarded++;
+	}
+
+	if (isPublish && m_onPublish)
+	{
+		m_onPublish();
 	}
 
 	m_sendToEditor(message);
@@ -307,7 +325,7 @@ void ClientProxy::onClientGone(const std::shared_ptr<rtc::WebSocket>& socket)
 		m_isClientOpen= false;
 		m_isClientGreeted= false;
 		m_isClientInitialized= false;
-		m_untakenPublishes= 0;
+		clearUntakenPublishes();
 		m_status.hasClient= false;
 		m_status.clientId.clear();
 		m_status.target= ClientTarget();
@@ -356,11 +374,28 @@ void ClientProxy::onEditorMessage(const std::string& message)
 
 uint64_t ClientProxy::takePublishes()
 {
+	int64_t frameIndex= -1;
+	int64_t publishMicros= 0;
+
+	return takePublishes(frameIndex, publishMicros);
+}
+
+uint64_t ClientProxy::takePublishes(int64_t& outFrameIndex, int64_t& outPublishMicros)
+{
 	std::lock_guard<std::mutex> lock(m_mutex);
 	const uint64_t publishes= m_untakenPublishes;
 
-	m_untakenPublishes= 0;
+	outFrameIndex= m_untakenFrameIndex;
+	outPublishMicros= m_untakenPublishMicros;
+	clearUntakenPublishes();
 	return publishes;
+}
+
+void ClientProxy::clearUntakenPublishes()
+{
+	m_untakenPublishes= 0;
+	m_untakenFrameIndex= -1;
+	m_untakenPublishMicros= 0;
 }
 
 ClientProxyStatus ClientProxy::getStatus() const

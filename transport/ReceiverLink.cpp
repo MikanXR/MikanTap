@@ -638,6 +638,7 @@ private:
 		}
 
 		info.isKeyframe= inspectAccessUnit(bytes, size).hasIdr;
+		info.hasPublishedIndex= readPublishedIndex(bytes, size, info.publishedIndex);
 		info.isShowable= !isDamaged && (info.isKeyframe || (m_isChainIntact && missing == 0));
 		m_isChainIntact= info.isShowable;
 

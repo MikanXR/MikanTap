@@ -7,8 +7,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -24,7 +26,9 @@ class TapSender;
 //
 // It owns the link to the editor (a TapSender over a RelaySignaling), the
 // capture, and one worker thread. The worker does all the work at the frame
-// rate: it captures and sends the picture. The TapSender's callbacks arrive
+// rate: it captures and sends the picture. A Mikan client's publish wakes it
+// ahead of its time, so the frame goes out when it is published, and a
+// client's frame is sent again only when no new one has come for a while. The TapSender's callbacks arrive
 // on its own threads, so they only queue what they were told for the worker.
 //
 // A session sends one of two things. A Spout sender's picture, and nothing
@@ -75,6 +79,9 @@ struct TapSessionSettings
 	// Capture to textures and build the atlas on the graphics card. Off, every
 	// picture is copied to memory and the atlas is built there.
 	bool useGpu= true;
+	// A file that gets one row for each frame sent, for measuring. Empty
+	// writes none.
+	std::string frameLogPath;
 };
 
 // Everything the UI shows, copied out in one piece
@@ -154,11 +161,17 @@ private:
 	bool sendToEditor(const std::string& message);
 	// Called from the TapSender's threads
 	void onEditorMessage(const std::string& message);
+	// Called from the stand-in's threads
+	void onClientPublish();
+	// Sleeps until the next frame is due, or until the client publishes
+	void waitForNextFrame(std::chrono::steady_clock::time_point due, std::chrono::steady_clock::time_point earliest);
 	void followClient();
 	std::unique_ptr<CaptureSource> makeSource() const;
 	void leaveGpu(const std::string& reason);
 	void capturePicture();
 	void submitPicture();
+	// Hands the frame to the sender, as textures or as pixels
+	void sendPicture();
 	void updateSnapshot();
 	void updatePreview();
 
@@ -189,6 +202,14 @@ private:
 	bool m_hasPicture= false;
 	// The frame has changed since it was last submitted
 	bool m_isFrameNew= false;
+	// The publish the frame was captured after: the frame index the client
+	// gave it and when it passed through the stand-in. -1 and 0 for a Spout
+	// sender's picture.
+	int64_t m_framePublishedIndex= -1;
+	int64_t m_framePublishMicros= 0;
+	// One row for each frame sent, when the settings name a file for it
+	std::ofstream m_frameLog;
+	int64_t m_frameLogFlushMicros= 0;
 	uint64_t m_pictureSerial= 0;
 	std::chrono::steady_clock::time_point m_lastPreviewTime;
 
@@ -199,6 +220,12 @@ private:
 	int m_previewWidth= 0;
 	int m_previewHeight= 0;
 	uint64_t m_previewSerial= 0;
+
+	// The client has published since the worker last looked, written by the
+	// stand-in's threads
+	std::mutex m_wakeMutex;
+	std::condition_variable m_wakeCondition;
+	bool m_isPublishWaiting= false;
 
 	std::atomic<bool> m_isStopping{false};
 	std::thread m_worker;

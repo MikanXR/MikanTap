@@ -121,6 +121,10 @@ struct ReceivedFrameInfo
 	// recovered. A decoder still has to be fed these frames, but what it
 	// returns for them must not be shown.
 	bool isShowable= false;
+	// The index the picture was published under at the sending end, when the
+	// sender tells it. -1 is a picture published under no index.
+	bool hasPublishedIndex= false;
+	int64_t publishedIndex= -1;
 };
 
 class SenderLink
@@ -150,7 +154,12 @@ public:
 	// link and lowers the rate. So a sender keeps sending at its frame rate
 	// for as long as it is connected, repeating its last picture when it has
 	// no new one.
-	virtual void sendFrame(const uint8_t* accessUnit, size_t size, uint32_t frameIndex, bool isKeyframe)= 0;
+	//
+	// publishedIndex, when given, is the index the picture was published under
+	// and is written into the stream beside frameIndex, which stays a count of
+	// this link's frames with no gaps.
+	virtual void sendFrame(const uint8_t* accessUnit, size_t size, uint32_t frameIndex, bool isKeyframe,
+						   const int64_t* publishedIndex= nullptr)= 0;
 
 	// False unless the link is connected
 	virtual bool sendMessage(const std::string& message)= 0;

@@ -43,7 +43,8 @@ void printUsage()
 				"  --seconds <n>          run length, default 0: until Ctrl+C\n"
 				"  --force-relay          take only a path through the relay's TURN servers\n"
 				"  --client-port <n>      where a Mikan client finds the stand-in, default the editor's 8080\n"
-				"  --cpu-atlas            copy every picture to memory and build the frame there\n",
+				"  --cpu-atlas            copy every picture to memory and build the frame there\n"
+				"  --frame-log <path>     write one row for each frame sent to a CSV file, for measuring\n",
 				k_defaultRelayUrl);
 }
 
@@ -116,6 +117,10 @@ bool parseCommandLine(int argc, char** argv, CommandLine& commandLine)
 		else if (name == "--client-port")
 		{
 			commandLine.options.clientPort= std::atoi(value);
+		}
+		else if (name == "--frame-log")
+		{
+			commandLine.options.frameLogPath= value;
 		}
 		else
 		{

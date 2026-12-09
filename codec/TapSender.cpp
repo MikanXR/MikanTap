@@ -14,6 +14,7 @@
 #include <cstring>
 
 #include <atomic>
+#include <deque>
 #include <mutex>
 #include <utility>
 
@@ -136,43 +137,45 @@ public:
 	void submitPicture(const RgbaPictureView& picture) override
 	{
 		m_isAtlasTexture= false;
-		submitAtlas(
-			[&](int& atlasWidth, int& atlasHeight)
-			{
-				return m_settings.layout == StreamLayout::picture
-					   && packAtlas(picture, m_atlas, atlasWidth, atlasHeight);
-			});
+		submitAtlas(-1,
+					[&](int& atlasWidth, int& atlasHeight)
+					{
+						return m_settings.layout == StreamLayout::picture
+							   && packAtlas(picture, m_atlas, atlasWidth, atlasHeight);
+					});
 	}
 
-	void submitClientPicture(const ClientPictureView& picture) override
+	void submitClientPicture(const ClientPictureView& picture, int64_t publishedIndex) override
 	{
 		m_isAtlasTexture= false;
-		submitAtlas(
-			[&](int& atlasWidth, int& atlasHeight)
-			{
-				return m_settings.layout == StreamLayout::client
-					   && packClientAtlas(picture, m_atlas, atlasWidth, atlasHeight);
-			});
+		submitAtlas(publishedIndex,
+					[&](int& atlasWidth, int& atlasHeight)
+					{
+						return m_settings.layout == StreamLayout::client
+							   && packClientAtlas(picture, m_atlas, atlasWidth, atlasHeight);
+					});
 	}
 
-	bool submitTextures(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged) override
+	bool submitTextures(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
+						int64_t publishedIndex) override
 	{
 		bool hasFailed= false;
 
-		submitAtlas(
-			[&](int& atlasWidth, int& atlasHeight)
-			{
-				std::string error;
-				const bool isDrawn= drawAtlas(gpu, sources, maxPictureWidth, isChanged, atlasWidth, atlasHeight, error);
+		submitAtlas(publishedIndex,
+					[&](int& atlasWidth, int& atlasHeight)
+					{
+						std::string error;
+						const bool isDrawn=
+							drawAtlas(gpu, sources, maxPictureWidth, isChanged, atlasWidth, atlasHeight, error);
 
-				hasFailed= !isDrawn && !error.empty();
-				m_isAtlasTexture= isDrawn;
+						hasFailed= !isDrawn && !error.empty();
+						m_isAtlasTexture= isDrawn;
 
-				std::lock_guard<std::mutex> lock(m_statsMutex);
-				m_isAtlasOnGpu= isDrawn;
-				m_gpuError= error;
-				return isDrawn;
-			});
+						std::lock_guard<std::mutex> lock(m_statsMutex);
+						m_isAtlasOnGpu= isDrawn;
+						m_gpuError= error;
+						return isDrawn;
+					});
 
 		// A read back that failed after the atlas was drawn
 		if (!m_readBackError.empty())
@@ -189,9 +192,10 @@ public:
 	}
 
 	// Packs an atlas with packAtlas, which fills m_atlas and gives its size,
-	// then encodes and sends it
+	// then encodes and sends it. A client's frame goes with the index it was
+	// published under.
 	template <typename PackAtlas>
-	void submitAtlas(PackAtlas packAtlasInto)
+	void submitAtlas(int64_t publishedIndex, PackAtlas packAtlasInto)
 	{
 		std::lock_guard<std::mutex> submitLock(m_submitMutex);
 
@@ -242,6 +246,15 @@ public:
 			m_encoder->requestKeyframe();
 		}
 
+		// An encoder may hold a frame back, so the index waits here for the
+		// frame it belongs to.
+		m_submittedFrames.push_back(SubmittedFrame{m_nextFrameIndex, publishedIndex});
+
+		if (m_submittedFrames.size() > k_maxSubmittedFrames)
+		{
+			m_submittedFrames.pop_front();
+		}
+
 		std::vector<EncodedFrame> finished;
 		std::string error;
 		const int64_t encodeStart= nowMicros();
@@ -271,16 +284,22 @@ public:
 		}
 
 		const double encodeMs= double(nowMicros() - encodeStart) / 1000.0;
+		const uint32_t frameIndex= m_nextFrameIndex;
 
 		m_nextFrameIndex++;
 
 		for (const EncodedFrame& frame : finished)
 		{
-			m_link->sendFrame(frame.data.data(), frame.data.size(), frame.frameIndex, frame.isKeyframe);
+			const int64_t framePublishedIndex= takePublishedIndex(frame.frameIndex);
+
+			m_link->sendFrame(frame.data.data(), frame.data.size(), frame.frameIndex, frame.isKeyframe,
+							  m_settings.layout == StreamLayout::client ? &framePublishedIndex : nullptr);
 		}
 
 		std::lock_guard<std::mutex> lock(m_statsMutex);
 		m_encodeMs= m_encodeMs == 0.0 ? encodeMs : m_encodeMs + (encodeMs - m_encodeMs) * k_timingBlend;
+		m_framesEncoded++;
+		m_lastFrameIndex= frameIndex;
 	}
 
 	bool sendMessage(const std::string& message) override { return m_link->sendMessage(message); }
@@ -295,6 +314,8 @@ public:
 		stats.encoderDescription= m_encoderDescription;
 		stats.encoderError= m_encoderError;
 		stats.encodeMs= m_encodeMs;
+		stats.framesEncoded= m_framesEncoded;
+		stats.lastFrameIndex= m_lastFrameIndex;
 		stats.pictureWidth= m_pictureWidth;
 		stats.pictureHeight= m_pictureHeight;
 		stats.isAtlasOnGpu= m_isAtlasOnGpu;
@@ -310,6 +331,40 @@ public:
 	}
 
 private:
+	// A frame the encoder has been given and has not yet returned
+	struct SubmittedFrame
+	{
+		uint32_t frameIndex= 0;
+		int64_t publishedIndex= -1;
+	};
+
+	// More than any encoder here holds back
+	static constexpr size_t k_maxSubmittedFrames= 32;
+
+	// The index a frame the encoder returned was submitted with. Called with
+	// m_submitMutex held.
+	int64_t takePublishedIndex(uint32_t frameIndex)
+	{
+		while (!m_submittedFrames.empty())
+		{
+			const SubmittedFrame submitted= m_submittedFrames.front();
+
+			if (int32_t(submitted.frameIndex - frameIndex) > 0)
+			{
+				break;
+			}
+
+			m_submittedFrames.pop_front();
+
+			if (submitted.frameIndex == frameIndex)
+			{
+				return submitted.publishedIndex;
+			}
+		}
+
+		return -1;
+	}
+
 	// Draws the atlas of these textures on the graphics card, into
 	// m_gpuTexture. False with no error when there is nothing to draw, and
 	// with one when the card cannot do it.
@@ -546,6 +601,7 @@ private:
 	int m_encoderKbps= 0;
 	EncoderBudget m_budget;
 	uint32_t m_nextFrameIndex= 0;
+	std::deque<SubmittedFrame> m_submittedFrames;
 
 	// The atlas pass and what it draws into, made at the first textures and
 	// again for another device or another size
@@ -567,6 +623,8 @@ private:
 	std::string m_encoderDescription;
 	std::string m_encoderError;
 	double m_encodeMs= 0.0;
+	uint64_t m_framesEncoded= 0;
+	uint32_t m_lastFrameIndex= 0;
 	int m_pictureWidth= 0;
 	int m_pictureHeight= 0;
 	bool m_isAtlasOnGpu= false;

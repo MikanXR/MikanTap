@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -169,7 +170,8 @@ void testClientTraffic()
 	std::printf("a client's requests, replies and events\n");
 
 	Editor editor;
-	ClientProxy proxy(k_port, k_httpPort, editor.getSender());
+	std::atomic<int> publishesTold{0};
+	ClientProxy proxy(k_port, k_httpPort, editor.getSender(), [&publishesTold] { publishesTold++; });
 
 	// No editor, so no stand-in for one
 	CHECK(!proxy.getStatus().isListening);
@@ -245,7 +247,46 @@ void testClientTraffic()
 	CHECK(waitFor([&] { return editor.count() >= 2; }, k_timeoutMs));
 	CHECK(proxy.takePublishes() == 2);
 	CHECK(proxy.takePublishes() == 0);
+	// Each publish is told as it passes, and nothing else is.
+	CHECK(publishesTold.load() == 2);
 	editor.take();
+
+	// With the count comes the newest publish: its frame index and when it
+	// passed through. Several in one take give the last one's.
+	{
+		int64_t frameIndex= 0;
+		int64_t publishMicros= -1;
+
+		CHECK(proxy.takePublishes(frameIndex, publishMicros) == 0);
+		CHECK(frameIndex == -1 && publishMicros == 0);
+
+		client.socket->send(
+			makeRequest("PublishCameraRenderTargetTextures", {{"camera_id", 1002}, {"frame_index", 41}}, 5));
+		client.socket->send(
+			makeRequest("PublishCameraRenderTargetTextures", {{"camera_id", 1002}, {"frame_index", 42}}, 6));
+		CHECK(waitFor([&] { return editor.count() >= 2; }, k_timeoutMs));
+		CHECK(proxy.takePublishes(frameIndex, publishMicros) == 2);
+		CHECK(frameIndex == 42);
+		CHECK(publishMicros > 0);
+		editor.take();
+
+		// A client that runs free says -1.
+		frameIndex= 0;
+		client.socket->send(publish);
+		CHECK(waitFor([&] { return editor.count() >= 1; }, k_timeoutMs));
+		CHECK(proxy.takePublishes(frameIndex, publishMicros) == 1);
+		CHECK(frameIndex == -1);
+		editor.take();
+
+		// A publish that names no frame reads as one that runs free.
+		frameIndex= 0;
+		client.socket->send(makeRequest("PublishCameraRenderTargetTextures", {{"camera_id", 1002}}, 7));
+		CHECK(waitFor([&] { return editor.count() >= 1; }, k_timeoutMs));
+		CHECK(proxy.takePublishes(frameIndex, publishMicros) == 1);
+		CHECK(frameIndex == -1);
+		CHECK(publishMicros > 0);
+		editor.take();
+	}
 
 	// Replies and events come back as the editor sent them.
 	const std::string reply= Json{{"jsonrpc", "2.0"}, {"id", 2}, {"result", Json::object()}}.dump();

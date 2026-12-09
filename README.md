@@ -147,7 +147,9 @@ What to know:
 - One client at a time. A second is turned away.
 - A MikanXR editor on the same machine holds port 8080, and MikanTap then says so and serves no client. `--client-port` gives it another port, for a client that can be told one.
 - The editor decides what a remote client may ask for. It may read the scene it renders into: stages, scenes, anchors, stencils, cameras and lights. It may change nothing.
-- The camera a remote client renders for should stand still. The client's picture arrives later than the camera's pose by the link's delay, so behind a moving camera it lags.
+- A moving camera works when the editor pairs frames. MikanTap tells the editor it can, the editor then sends the client a frame event for each video frame, up to about 30 a second, and MikanTap sends each picture with the frame index the client published it under. The editor holds its video back by its video source's queue size until the picture is in, so that queue has to cover the link's delay. The Remote Client source's panel in the editor shows what it needs.
+- Against an editor that does not pair, the client renders on its own clock, and behind a moving camera its picture lags by the link's delay.
+- A client's picture is sent when the client publishes it, and again only after 100 ms with none new.
 - A client's picture wider than 1920 pixels is fitted to that width before it is sent. Depth and shadow are sent at half the picture's size.
 - Depth is carried to about one part in 3500 of the camera's range. A client's shadow is sent as a brightness, so a colored shadow arrives gray.
 - MikanTap reads the client's three textures on the graphics card and builds the frame it sends there, so the pictures are not copied to memory on the way. The NVIDIA encoder reads that frame on the card too. Any other encoder gets it through one copy to memory.
@@ -161,7 +163,7 @@ MikanTap also runs with no window, for a machine reached over ssh. It prints one
 
 ```
 build\app\Release\MikanTap.exe --headless --code <code> --sender <name> [--relay <url>] [--name <display name>] [--seconds <n>] [--force-relay]
-build\app\Release\MikanTap.exe --headless --code <code> --mode client [--client-port <n>] [--relay <url>] [--name <display name>] [--seconds <n>] [--force-relay]
+build\app\Release\MikanTap.exe --headless --code <code> --mode client [--client-port <n>] [--relay <url>] [--name <display name>] [--seconds <n>] [--force-relay] [--frame-log <csv>]
 ```
 
 Either takes `--cpu-atlas`, which copies every picture to memory and builds the frame there, as MikanTap does by itself where the graphics card cannot.
@@ -172,6 +174,7 @@ Either takes `--cpu-atlas`, which copies every picture to memory and builds the 
 - `--relay` is the relay to meet the editor on. The default is `wss://relay.mikanxr.org`.
 - `--name` is the name the editor shows. The default is the computer's name.
 - `--seconds` ends the run after that many seconds. The default is 0, which runs until Ctrl+C.
+- `--frame-log <csv>` writes one row for each frame sent in client mode: the tap's frame index, the frame index the client published, and when it was published and sent. It is for measuring the delay.
 - `--force-relay` takes only a path through the relay's TURN servers, for testing them.
 
 It exits with 1 when the link ends or never connects.

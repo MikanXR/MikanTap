@@ -63,8 +63,12 @@ public:
 	// Called from the stand-in's own threads, never while it holds its lock.
 	using SendToEditor= std::function<bool(const std::string& message)>;
 
+	// Told that the client has published, so its pictures can be read at once.
+	// Called from the stand-in's own threads, never while it holds its lock.
+	using OnPublish= std::function<void()>;
+
 	// httpPort is what a client is told the editor's HTTP port is
-	ClientProxy(int port, int httpPort, SendToEditor sendToEditor);
+	ClientProxy(int port, int httpPort, SendToEditor sendToEditor, OnPublish onPublish= nullptr);
 	~ClientProxy();
 
 	ClientProxy(const ClientProxy&)= delete;
@@ -81,6 +85,11 @@ public:
 	// How many times the client has published since the last call
 	uint64_t takePublishes();
 
+	// The same, with the newest of those publishes: the frame index the client
+	// gave it, which is -1 when it gave none, and when it passed through, on
+	// nowMicros(). -1 and 0 when there was no publish.
+	uint64_t takePublishes(int64_t& outFrameIndex, int64_t& outPublishMicros);
+
 	ClientProxyStatus getStatus() const;
 
 private:
@@ -90,10 +99,13 @@ private:
 	// Sends the client what the editor said when the link came up, when both
 	// are there. Called with m_mutex held.
 	void greetClient();
+	// Forgets the publishes nobody took. Called with m_mutex held.
+	void clearUntakenPublishes();
 
 	const int m_port;
 	const int m_httpPort;
 	const SendToEditor m_sendToEditor;
+	const OnPublish m_onPublish;
 
 	mutable std::mutex m_mutex;
 	std::unique_ptr<rtc::WebSocketServer> m_server;
@@ -106,6 +118,9 @@ private:
 	std::string m_connectedEvent;
 	ClientProxyStatus m_status;
 	uint64_t m_untakenPublishes= 0;
+	// The newest untaken publish: its frame index and when it passed through
+	int64_t m_untakenFrameIndex= -1;
+	int64_t m_untakenPublishMicros= 0;
 	uint64_t m_nextOwnRequest= 1;
 };
 } // namespace mikantap::app

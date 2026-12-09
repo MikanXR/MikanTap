@@ -79,6 +79,7 @@ int runHeadless(const HeadlessOptions& options)
 	settings.senderName= options.senderName;
 	settings.forceRelay= options.forceRelay;
 	settings.useGpu= !options.useProcessorAtlas;
+	settings.frameLogPath= options.frameLogPath;
 
 	if (options.isClientMode)
 	{
