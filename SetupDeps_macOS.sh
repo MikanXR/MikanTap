@@ -5,6 +5,8 @@
 # its folder to have it built again.
 #
 #   deps/openssl    OpenSSL, as static libraries, for libdatachannel
+#   deps/syphon     Syphon, as a static library, for reading and publishing
+#                   the textures programs share
 #
 # A macOS build links no library of Homebrew's: one built there is built for
 # the macOS it was built on, and a release has to run on the deployment target.
@@ -15,10 +17,14 @@ set -eu
 
 OPENSSL_VERSION=3.5.4
 OPENSSL_SHA256=967311f84955316969bdb1d8d4b983718ef42338639c621ec4c34fddef355e99
+# A commit of Syphon's main branch, since its last tagged release has no Metal
+# server. The one the MikanXR editor and client library are built with.
+SYPHON_COMMIT=f4761677a45b8034a3c2069ec0f3d2553da81fba
 DEPLOYMENT_TARGET=14.0
 ARCH=arm64
 
 cd "$(dirname "$0")"
+ROOT_DIR="$(pwd)"
 mkdir -p deps
 DEPS_DIR="$(pwd)/deps"
 
@@ -49,6 +55,41 @@ else
 	cp deps/openssl-src/LICENSE.txt deps/openssl-install/LICENSE.txt
 	mv deps/openssl-install deps/openssl
 	rm -rf deps/openssl-src
+fi
+
+if [ -f deps/syphon/lib/libSyphon.a ]; then
+	echo "Syphon is already in deps/syphon, skipping"
+else
+	echo "Downloading Syphon $SYPHON_COMMIT..."
+	rm -rf deps/syphon deps/syphon-src deps/syphon-build deps/syphon-install
+	curl -f -L "https://github.com/Syphon/Syphon-Framework/archive/$SYPHON_COMMIT.tar.gz" --output deps/syphon.tar.gz
+	mkdir -p deps/syphon-src deps/syphon-build deps/syphon-install/lib deps/syphon-install/include/Syphon
+	tar -xzf deps/syphon.tar.gz -C deps/syphon-src --strip-components=1
+	rm deps/syphon.tar.gz
+	# The Metal server loads its shader from the framework bundle's compiled
+	# library, which a static build has none of.
+	patch -d deps/syphon-src -p1 < "$ROOT_DIR/tools/patches/syphon-metal-shader-from-source.patch"
+
+	echo "Building Syphon..."
+	# Syphon's sources name its headers as the framework's, under Syphon/.
+	cp deps/syphon-src/*.h deps/syphon-install/include/Syphon/
+	(
+		cd deps/syphon-src
+		for source in *.m; do
+			clang -arch "$ARCH" "-mmacosx-version-min=$DEPLOYMENT_TARGET" -O2 -fvisibility=hidden \
+				-DSYPHON_CORE_SHARE -DGL_SILENCE_DEPRECATION -Wno-deprecated-declarations -I. -I../syphon-install/include \
+				-fobjc-arc -fobjc-weak -include Syphon_Prefix.pch -c "$source" -o "../syphon-build/$source.o"
+		done
+		for source in *.c; do
+			clang -arch "$ARCH" "-mmacosx-version-min=$DEPLOYMENT_TARGET" -O2 -fvisibility=hidden \
+				-DSYPHON_CORE_SHARE -DGL_SILENCE_DEPRECATION -Wno-deprecated-declarations -I. -I../syphon-install/include \
+				-std=gnu99 -c "$source" -o "../syphon-build/$source.o"
+		done
+	)
+	ar rcs deps/syphon-install/lib/libSyphon.a deps/syphon-build/*.o
+	cp deps/syphon-src/License.txt deps/syphon-install/LICENSE.txt
+	mv deps/syphon-install deps/syphon
+	rm -rf deps/syphon-src deps/syphon-build
 fi
 
 echo "The dependencies are in deps/. Configure with: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release"

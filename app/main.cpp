@@ -9,7 +9,8 @@
 
 // MikanTap: reads one sender and sends its pictures to a MikanXR editor on
 // another machine, where they are the texture of a Remote Shared source. A
-// sender is a Spout2 sender on Windows and a PipeWire video node on Linux.
+// sender is a Spout2 sender on Windows, a PipeWire video node on Linux and a
+// Syphon server on macOS.
 //
 // With no arguments it opens a window. --headless runs it from a console.
 
@@ -34,6 +35,8 @@ void printUsage()
 				"MikanTap --headless --code <code> --sender <name> [options]\n"
 #ifdef _WIN32
 				"                               send a Spout sender to an editor with no window\n"
+#elif defined(__APPLE__)
+				"                               send a Syphon server to an editor with no window\n"
 #else
 				"                               send a PipeWire video node to an editor with no window\n"
 #endif

@@ -1,5 +1,6 @@
 # The MikanTap app: reads a sender and sends its pictures to a MikanXR editor.
-# A sender is a Spout2 sender on Windows and a PipeWire video node on Linux.
+# A sender is a Spout2 sender on Windows, a PipeWire video node on Linux and a
+# Syphon server on macOS.
 
 # The single-header JSON library, under thirdparty/. Its warnings are not this
 # project's to fix, so it is included as a system header.
@@ -18,6 +19,113 @@ target_include_directories(mikantap_httplib SYSTEM INTERFACE ${PROJECT_SOURCE_DI
 set(MIKANTAP_IMGUI_DIR ${PROJECT_SOURCE_DIR}/thirdparty/imgui)
 # The font the window draws its text in, the one the MikanXR editor uses.
 set(MIKANTAP_UI_FONT "${PROJECT_SOURCE_DIR}/thirdparty/fonts/MochiyPopOne/MochiyPopOne-Regular.ttf")
+
+if(WIN32 OR APPLE)
+	# The folder the app icon is taken from. The repository carries a generic one.
+	# An official build supplies the MikanTap set, which is not part of this
+	# repository, either by path or as a checkout at branding/official.
+	set(MIKANTAP_BRANDING_DIR "" CACHE PATH "Folder holding icon.ico. Empty selects branding/official/mikantap when it holds one, else branding/generic")
+
+	if(MIKANTAP_BRANDING_DIR)
+		set(MIKANTAP_BRANDING_PATH "${MIKANTAP_BRANDING_DIR}")
+	elseif(EXISTS "${PROJECT_SOURCE_DIR}/branding/official/mikantap/icon.ico")
+		set(MIKANTAP_BRANDING_PATH "${PROJECT_SOURCE_DIR}/branding/official/mikantap")
+	else()
+		set(MIKANTAP_BRANDING_PATH "${PROJECT_SOURCE_DIR}/branding/generic")
+	endif()
+
+	file(TO_CMAKE_PATH "${MIKANTAP_BRANDING_PATH}" MIKANTAP_BRANDING_PATH)
+	set(MIKANTAP_BRANDING_ICON "${MIKANTAP_BRANDING_PATH}/icon.ico")
+
+	if(NOT EXISTS "${MIKANTAP_BRANDING_ICON}")
+		message(FATAL_ERROR "Branding file not found: ${MIKANTAP_BRANDING_ICON}")
+	endif()
+
+	message(STATUS "Branding: ${MIKANTAP_BRANDING_PATH}")
+endif()
+
+if(APPLE)
+	if(NOT TARGET mikantap_syphon)
+		message(WARNING "the MikanTap app is left out: Syphon is not under deps/syphon (SetupDeps_macOS.sh builds it)")
+		return()
+	endif()
+
+	enable_language(ASM)
+
+	# Dear ImGui with its AppKit and Metal backends
+	add_library(mikantap_imgui STATIC
+		${MIKANTAP_IMGUI_DIR}/imgui.cpp
+		${MIKANTAP_IMGUI_DIR}/imgui_draw.cpp
+		${MIKANTAP_IMGUI_DIR}/imgui_tables.cpp
+		${MIKANTAP_IMGUI_DIR}/imgui_widgets.cpp
+		${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_metal.mm
+		${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_osx.mm
+	)
+
+	set_source_files_properties(
+		${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_metal.mm
+		${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_osx.mm
+		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_include_directories(mikantap_imgui SYSTEM PUBLIC ${MIKANTAP_IMGUI_DIR} ${MIKANTAP_IMGUI_DIR}/backends)
+	# The demo window is left out of the copy.
+	target_compile_definitions(mikantap_imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS)
+	target_link_libraries(mikantap_imgui PUBLIC
+		"-framework Carbon"
+		"-framework Cocoa"
+		"-framework GameController"
+		"-framework Metal"
+		"-framework QuartzCore"
+	)
+
+	# The bundle's icon, made from the branding folder's with the tools macOS carries
+	set(MIKANTAP_BUNDLE_ICON ${CMAKE_CURRENT_BINARY_DIR}/MikanTap.icns)
+	add_custom_command(OUTPUT ${MIKANTAP_BUNDLE_ICON}
+		COMMAND sh ${PROJECT_SOURCE_DIR}/tools/macos_make_icon.sh ${MIKANTAP_BRANDING_ICON} ${MIKANTAP_BUNDLE_ICON}
+		DEPENDS ${MIKANTAP_BRANDING_ICON} ${PROJECT_SOURCE_DIR}/tools/macos_make_icon.sh
+		VERBATIM
+	)
+	set_source_files_properties(${MIKANTAP_BUNDLE_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+
+	set(MIKANTAP_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/Info.plist)
+	configure_file(Info.plist.in ${MIKANTAP_INFO_PLIST} @ONLY)
+
+	# MikanTap.app. Its executable, Contents/MacOS/MikanTap, is also what runs
+	# with --headless from a terminal.
+	add_executable(MikanTap MACOSX_BUNDLE
+		AppSettings.cpp
+		CaptureStatus.cpp
+		ClientProxy.cpp
+		GeometryServer.cpp
+		Headless.cpp
+		SyphonCapture.mm
+		SyphonSource.cpp
+		TapFont.S
+		TapPanels.cpp
+		TapSession.cpp
+		TapTheme.cpp
+		TapWindowMac.mm
+		main.cpp
+		${MIKANTAP_BUNDLE_ICON}
+	)
+
+	mikantap_set_warnings(MikanTap)
+	set_target_properties(MikanTap PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${MIKANTAP_INFO_PLIST})
+	set_source_files_properties(SyphonCapture.mm TapWindowMac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	# The font is compiled into the executable, so it is not copied into the bundle.
+	set_source_files_properties(TapFont.S PROPERTIES
+		COMPILE_DEFINITIONS "MIKANTAP_UI_FONT_PATH=\"${MIKANTAP_UI_FONT}\""
+		OBJECT_DEPENDS "${MIKANTAP_UI_FONT}")
+	target_compile_definitions(MikanTap PRIVATE MIKANTAP_VERSION="${PROJECT_VERSION}" MIKANTAP_HAS_WINDOW)
+	target_link_libraries(MikanTap PRIVATE
+		mikantap_codec
+		mikantap_httplib
+		mikantap_imgui
+		mikantap_nlohmann_json
+		mikantap_syphon
+		mikantap_testpicture
+	)
+	return()
+endif()
 
 if(NOT WIN32)
 	if(NOT TARGET PkgConfig::MIKANTAP_PIPEWIRE)
@@ -107,28 +215,6 @@ target_include_directories(mikantap_imgui SYSTEM PUBLIC ${MIKANTAP_IMGUI_DIR} ${
 # The demo window is left out of the copy.
 target_compile_definitions(mikantap_imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS)
 target_link_libraries(mikantap_imgui PUBLIC d3d11 d3dcompiler dxgi dwmapi)
-
-# The folder the app icon is taken from. The repository carries a generic one.
-# An official build supplies the MikanTap set, which is not part of this
-# repository, either by path or as a checkout at branding/official.
-set(MIKANTAP_BRANDING_DIR "" CACHE PATH "Folder holding icon.ico. Empty selects branding/official/mikantap when it holds one, else branding/generic")
-
-if(MIKANTAP_BRANDING_DIR)
-	set(MIKANTAP_BRANDING_PATH "${MIKANTAP_BRANDING_DIR}")
-elseif(EXISTS "${PROJECT_SOURCE_DIR}/branding/official/mikantap/icon.ico")
-	set(MIKANTAP_BRANDING_PATH "${PROJECT_SOURCE_DIR}/branding/official/mikantap")
-else()
-	set(MIKANTAP_BRANDING_PATH "${PROJECT_SOURCE_DIR}/branding/generic")
-endif()
-
-file(TO_CMAKE_PATH "${MIKANTAP_BRANDING_PATH}" MIKANTAP_BRANDING_PATH)
-set(MIKANTAP_BRANDING_ICON "${MIKANTAP_BRANDING_PATH}/icon.ico")
-
-if(NOT EXISTS "${MIKANTAP_BRANDING_ICON}")
-	message(FATAL_ERROR "Branding file not found: ${MIKANTAP_BRANDING_ICON}")
-endif()
-
-message(STATUS "Branding: ${MIKANTAP_BRANDING_PATH}")
 
 # The icon and the font are compiled into the executable through this resource
 # script, so neither is copied beside it. The script also carries the version

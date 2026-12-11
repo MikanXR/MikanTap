@@ -6,6 +6,8 @@
 
 #include <d3d11.h>
 #include <wrl/client.h>
+#elif defined(__APPLE__)
+#import <Metal/Metal.h>
 #else
 #include "GlCommon.h"
 #endif
@@ -269,6 +271,94 @@ struct Gpu
 			}
 
 			context->getContext()->Unmap(staging.Get(), 0);
+		}
+
+		return true;
+	}
+};
+
+#elif defined(__APPLE__)
+// A texture of the test's own, which goes with it
+class TestTexture
+{
+public:
+	TestTexture(id<MTLTexture> metalTexture, int width, int height)
+		: m_metalTexture(metalTexture)
+	{
+		m_texture.texture= (__bridge void*)m_metalTexture;
+		m_texture.width= width;
+		m_texture.height= height;
+	}
+
+	GpuTexture* Get() const { return const_cast<GpuTexture*>(&m_texture); }
+
+private:
+	id<MTLTexture> m_metalTexture= nil;
+	GpuTexture m_texture;
+};
+
+// The orders a texture's bytes come in. A shader reads either as red, green,
+// blue, alpha.
+enum TextureFormat
+{
+	k_rgbaFormat,
+	k_bgraFormat,
+};
+
+// Everything the tests need of Metal
+struct Gpu
+{
+	std::unique_ptr<GpuContext> context;
+	std::unique_ptr<GpuAtlas> atlas;
+
+	TestTexture makeTexture(const std::vector<uint8_t>& rgba, int width, int height, TextureFormat format) const
+	{
+		id<MTLDevice> device= (__bridge id<MTLDevice>)context->getMetalDevice();
+		std::vector<uint8_t> bytes= rgba;
+
+		// A BGRA texture is given the same picture with red and blue changed over.
+		if (format == k_bgraFormat)
+		{
+			for (size_t at= 0; at + 3 < bytes.size(); at+= 4)
+			{
+				std::swap(bytes[at], bytes[at + 2]);
+			}
+		}
+
+		MTLTextureDescriptor* description= [MTLTextureDescriptor
+			texture2DDescriptorWithPixelFormat:format == k_bgraFormat ? MTLPixelFormatBGRA8Unorm
+																	   : MTLPixelFormatRGBA8Unorm
+										 width:NSUInteger(width)
+										height:NSUInteger(height)
+									 mipmapped:NO];
+
+		description.usage= MTLTextureUsageShaderRead;
+		description.storageMode= MTLStorageModeShared;
+
+		id<MTLTexture> texture= [device newTextureWithDescriptor:description];
+
+		CHECK(texture != nil);
+		[texture replaceRegion:MTLRegionMake2D(0, 0, NSUInteger(width), NSUInteger(height))
+				   mipmapLevel:0
+					 withBytes:bytes.data()
+				   bytesPerRow:NSUInteger(width) * 4];
+		return TestTexture(texture, width, height);
+	}
+
+	// Renders an atlas into the frame an encoder would take and reads it back
+	// as NV12 bytes.
+	bool render(StreamLayout layout, const GpuAtlasSources& sources, const GpuAtlasSize& size,
+				std::vector<uint8_t>& outNv12) const
+	{
+		std::string error;
+		const std::unique_ptr<GpuFrameSurface> surface=
+			GpuFrameSurface::create(*context, size.atlasWidth, size.atlasHeight, error);
+
+		if (!surface || !atlas->render(layout, sources, size, surface->getLuma(), surface->getChroma(), error)
+			|| !surface->readBack(outNv12, error))
+		{
+			std::printf("render: %s\n", error.c_str());
+			return false;
 		}
 
 		return true;

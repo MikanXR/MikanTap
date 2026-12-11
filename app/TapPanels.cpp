@@ -35,6 +35,10 @@ constexpr float k_pictureHeightRatio= 0.50f;
 constexpr const char* k_senderLabel= "Spout sender";
 constexpr const char* k_senderChoice= "A Spout sender";
 constexpr const char* k_layoutFileName= "\\imgui.ini";
+#elif defined(__APPLE__)
+constexpr const char* k_senderLabel= "Syphon server";
+constexpr const char* k_senderChoice= "A Syphon server";
+constexpr const char* k_layoutFileName= "/imgui.ini";
 #else
 constexpr const char* k_senderLabel= "PipeWire node";
 constexpr const char* k_senderChoice= "A PipeWire node";

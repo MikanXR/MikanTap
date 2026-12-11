@@ -453,39 +453,103 @@ private:
 	}
 
 #if defined(__APPLE__)
-	// The atlas is not drawn on the card on macOS yet, so every frame is
-	// packed in memory.
+	// Everything made on m_gpu goes, the encoder first where it was opened on it.
 	void releaseGpuObjects()
 	{
+		if (m_isEncoderOnGpu)
+		{
+			m_encoder.reset();
+			m_atlasWidth= 0;
+			m_atlasHeight= 0;
+			m_isEncoderOnGpu= false;
+		}
+
+		m_gpuSurface.reset();
+		m_gpuAtlas.reset();
 		m_gpu= nullptr;
 		m_isAtlasTexture= false;
 	}
 
 	bool encodeAtlasTexture(std::vector<EncodedFrame>& finished, std::string& error)
 	{
-		(void)finished;
-		error= "no atlas was drawn on the graphics card";
-		return false;
+		MIKANTAP_ZONE("encode atlas texture");
+
+		return m_encoder->encodeTexture(m_gpuSurface->getFrame(), m_nextFrameIndex, finished, error);
 	}
 
+	// Draws the atlas of these textures on the graphics card, into
+	// m_gpuSurface. False with no error when there is nothing to draw, and
+	// with one when the card cannot do it.
 	bool drawAtlas(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
 				   int& outAtlasWidth, int& outAtlasHeight, std::string& error)
 	{
-		(void)gpu;
-		(void)sources;
-		(void)maxPictureWidth;
-		(void)isChanged;
-		(void)outAtlasWidth;
-		(void)outAtlasHeight;
-		error= "the atlas is not drawn on the graphics card on macOS";
-		return false;
+		MIKANTAP_ZONE("draw atlas");
+
+		if (sources.color == nullptr || sources.color->texture == nullptr)
+		{
+			return false;
+		}
+
+		GpuAtlasSize size;
+
+		if (!GpuAtlas::getSize(m_settings.layout, sources.color->width, sources.color->height, maxPictureWidth, size))
+		{
+			return false;
+		}
+
+		if (m_gpu != &gpu || !m_gpuAtlas)
+		{
+			releaseGpuObjects();
+			m_gpu= &gpu;
+			m_gpuAtlas= GpuAtlas::create(gpu, error);
+
+			if (!m_gpuAtlas)
+			{
+				return false;
+			}
+		}
+
+		bool isNew= false;
+
+		if (!m_gpuSurface || size.atlasWidth != m_gpuAtlasWidth || size.atlasHeight != m_gpuAtlasHeight)
+		{
+			// An encoder that reads the old frame goes before the frame does.
+			// It would go for the new size in any case.
+			m_encoder.reset();
+			m_atlasWidth= 0;
+			m_atlasHeight= 0;
+			m_gpuSurface= GpuFrameSurface::create(gpu, size.atlasWidth, size.atlasHeight, error);
+
+			if (!m_gpuSurface)
+			{
+				return false;
+			}
+
+			m_gpuAtlasWidth= size.atlasWidth;
+			m_gpuAtlasHeight= size.atlasHeight;
+			isNew= true;
+		}
+
+		if (isChanged || isNew)
+		{
+			if (!m_gpuAtlas->render(m_settings.layout, sources, size, m_gpuSurface->getLuma(),
+									m_gpuSurface->getChroma(), error))
+			{
+				m_gpuSurface.reset();
+				return false;
+			}
+
+			m_isReadBackStale= true;
+		}
+
+		outAtlasWidth= size.atlasWidth;
+		outAtlasHeight= size.atlasHeight;
+		return true;
 	}
 
-	bool readAtlasBack(std::string& error)
-	{
-		error= "no atlas was drawn on the graphics card";
-		return false;
-	}
+	// One read of the atlas into m_atlas, in place of a read of every picture
+	// that went into it
+	bool readAtlasBack(std::string& error) { return m_gpuSurface->readBack(m_atlas, error); }
 #elif !defined(_WIN32)
 	bool encodeAtlasTexture(std::vector<EncodedFrame>& finished, std::string& error)
 	{
@@ -943,7 +1007,9 @@ private:
 	ComPtr<ID3D11RenderTargetView> m_gpuLuma;
 	ComPtr<ID3D11RenderTargetView> m_gpuChroma;
 	ComPtr<ID3D11Texture2D> m_gpuStaging;
-#elif !defined(__APPLE__)
+#elif defined(__APPLE__)
+	std::unique_ptr<GpuFrameSurface> m_gpuSurface;
+#else
 	GpuTexture m_gpuTexture;
 	GLuint m_gpuFramebuffer= 0;
 #endif

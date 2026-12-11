@@ -25,7 +25,7 @@ enum class GpuAdapter
 	// else whatever hardware there is
 	hardware,
 	// A software rasterizer, for a machine with no graphics card: WARP on
-	// Windows, Mesa's llvmpipe on Linux
+	// Windows, Mesa's llvmpipe on Linux. macOS has none.
 	software,
 };
 
@@ -116,6 +116,31 @@ struct GpuAtlasSize
 	int atlasWidth= 0;
 	int atlasHeight= 0;
 };
+
+#ifdef __APPLE__
+// A frame the atlas pass draws and an encoder takes with no copy: an NV12
+// picture in video range whose memory the graphics card and VideoToolbox
+// share.
+class GpuFrameSurface
+{
+public:
+	virtual ~GpuFrameSurface()= default;
+
+	// Empty, with the reason, when the card cannot draw into such a frame.
+	// The sides are even.
+	static std::unique_ptr<GpuFrameSurface> create(GpuContext& context, int width, int height,
+												   std::string& error);
+
+	// The two planes, for GpuAtlas::render
+	virtual GpuTarget* getLuma()= 0;
+	virtual GpuTarget* getChroma()= 0;
+	// The frame as VideoEncoder::encodeTexture takes it
+	virtual GpuTexture* getFrame()= 0;
+
+	// The frame as NV12 bytes, rows packed
+	virtual bool readBack(std::vector<uint8_t>& outNv12, std::string& error)= 0;
+};
+#endif
 
 class GpuAtlas
 {

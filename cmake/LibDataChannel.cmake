@@ -81,3 +81,11 @@ else()
 	)
 	FetchContent_MakeAvailable(libdatachannel)
 endif()
+
+# What links libdatachannel names it by this. On macOS it is the static
+# library, so neither the app bundle nor a tool has a library to carry.
+if(APPLE)
+	set(MIKANTAP_LIBDATACHANNEL_TARGET LibDataChannel::LibDataChannelStatic)
+else()
+	set(MIKANTAP_LIBDATACHANNEL_TARGET LibDataChannel::LibDataChannel)
+endif()

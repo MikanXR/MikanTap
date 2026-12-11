@@ -3,7 +3,8 @@
 # the same code everywhere, and NVIDIA's encoder is on Windows and Linux.
 # Windows reaches the other encoders and the decoder through Media Foundation
 # and draws the atlas with Direct3D 11. Linux reaches them through libavcodec
-# and draws the atlas with OpenGL. macOS has VideoToolbox for both.
+# and draws the atlas with OpenGL. macOS has VideoToolbox for both and draws
+# the atlas with Metal.
 add_library(mikantap_codec STATIC
 	Atlas.cpp
 	CardClock.cpp
@@ -20,9 +21,12 @@ if(WIN32)
 	)
 elseif(APPLE)
 	target_sources(mikantap_codec PRIVATE
+		MetalAtlas.mm
 		VtDecoder.cpp
 		VtEncoder.cpp
 	)
+	# The Metal objects are kept alive by the members that hold them.
+	set_source_files_properties(MetalAtlas.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 else()
 	target_sources(mikantap_codec PRIVATE
 		AvDecoder.cpp
@@ -52,6 +56,9 @@ elseif(APPLE)
 		"-framework CoreMedia"
 		"-framework CoreVideo"
 		"-framework CoreFoundation"
+		"-framework Foundation"
+		"-framework IOSurface"
+		"-framework Metal"
 	)
 else()
 	# The system's FFmpeg libraries, which carry x264, the VAAPI encoder and the

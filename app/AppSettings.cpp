@@ -73,10 +73,16 @@ std::string getComputerName()
 	return gethostname(name, sizeof(name) - 1) == 0 && name[0] != 0 ? std::string(name) : std::string("MikanTap");
 }
 
-// $XDG_CONFIG_HOME, or ~/.config where that is not set. Empty when neither
-// can be told.
+// On macOS ~/Library/Application Support. On Linux $XDG_CONFIG_HOME, or
+// ~/.config where that is not set. Empty when it cannot be told.
 std::filesystem::path getConfigRoot()
 {
+#ifdef __APPLE__
+	const char* home= std::getenv("HOME");
+
+	return home != nullptr && home[0] != 0 ? std::filesystem::path(home) / "Library" / "Application Support"
+										   : std::filesystem::path();
+#else
 	const char* configHome= std::getenv("XDG_CONFIG_HOME");
 
 	if (configHome != nullptr && configHome[0] == '/')
@@ -87,6 +93,7 @@ std::filesystem::path getConfigRoot()
 	const char* home= std::getenv("HOME");
 
 	return home != nullptr && home[0] != 0 ? std::filesystem::path(home) / ".config" : std::filesystem::path();
+#endif
 }
 #endif
 
