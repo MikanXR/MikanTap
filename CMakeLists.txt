@@ -1,12 +1,12 @@
 cmake_minimum_required(VERSION 3.21)
 
-# The version a release is tagged with: v<VERSION>. tools/package.py reads it from this line.
 # A macOS build is for Apple silicon on macOS 14 or newer, as the MikanXR
 # editor's is. Both are read by project(), so they are set ahead of it.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "The oldest macOS a build runs on")
 set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "The processor a macOS build is for")
 
-project(MikanTap VERSION 0.3.0 LANGUAGES CXX)
+# The version a release is tagged with: v<VERSION>. tools/package.py reads it from this line.
+project(MikanTap VERSION 0.4.0 LANGUAGES CXX)
 
 if(APPLE)
 	# Metal, Syphon and AppKit are reached from Objective-C++.

@@ -66,6 +66,8 @@ if(APPLE)
 		${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_metal.mm
 		${MIKANTAP_IMGUI_DIR}/backends/imgui_impl_osx.mm
 		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	# The AppKit backend still names a call macOS has deprecated.
+	target_compile_options(mikantap_imgui PRIVATE -Wno-deprecated-declarations)
 	target_include_directories(mikantap_imgui SYSTEM PUBLIC ${MIKANTAP_IMGUI_DIR} ${MIKANTAP_IMGUI_DIR}/backends)
 	# The demo window is left out of the copy.
 	target_compile_definitions(mikantap_imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS)

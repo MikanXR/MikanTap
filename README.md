@@ -2,29 +2,32 @@
 
 MikanTap carries a picture with alpha from one machine to a MikanXR editor on another, as an H.264 video stream over a peer connection. It can also carry a whole Mikan client: its color, depth and shadow as video, and its requests to the editor beside them. The sending end is the tap and the receiving end is the editor, and the two find each other through a lobby on a relay.
 
-This repository holds the libraries that do that, the MikanTap app that a person runs on the sending machine, their tests, and two tools for measuring and exercising them. It builds on Windows with Visual Studio 2022, and on Linux with GCC. Most of this page is written for Windows, and [Linux](#linux) says what differs there.
+This repository holds the libraries that do that, the MikanTap app that a person runs on the sending machine, their tests, and two tools for measuring and exercising them. It builds on Windows with Visual Studio 2022, on Linux with GCC, and on macOS with Apple's clang. Most of this page is written for Windows. [Linux](#linux) and [macOS](#macos) say what differs there.
 
 ## Layout
 
 - `transport/`: the link library, `mikantap_transport`. A `SenderLink` and a `ReceiverLink` over a relay lobby, carrying H.264 access units one way and messages both ways. Start with `TapLink.h` and `Signaling.h`.
-- `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link, or a client's color, depth and shadow, and the two atlas layouts they travel in. `GpuAtlas.h` builds either atlas on the graphics card from textures, to the same bytes `Atlas.cpp` builds in memory, with Direct3D 11 on Windows and OpenGL on Linux.
-- `app/`: the MikanTap app. It reads a sender, which is a Spout2 sender on Windows and a PipeWire video node on Linux, and sends its pictures to an editor, or stands in for the editor so that a Mikan client on the same machine can be sent.
+- `codec/`: the picture library, `mikantap_codec`. The H.264 encoders and the decoder are behind `VideoCodec.h`. `TapVideo.h` has `TapSender` and `TapReceiver`, which send and receive RGBA pictures over a link, or a client's color, depth and shadow, and the two atlas layouts they travel in. `GpuAtlas.h` builds either atlas on the graphics card from textures, to the same bytes `Atlas.cpp` builds in memory, with Direct3D 11 on Windows, OpenGL on Linux and Metal on macOS.
+- `app/`: the MikanTap app. It reads a sender, which is a Spout2 sender on Windows, a PipeWire video node on Linux and a Syphon server on macOS, and sends its pictures to an editor, or stands in for the editor so that a Mikan client on the same machine can be sent.
 - `testpicture/`: the RGBA test picture that the tools send and the tests check.
 - `tests/`: the tests, one executable for each group, run by CTest.
 - `tools/taptest/`: measures a link between two machines, and the encoders with no network.
 - `tools/spoutpattern/`: publishes a Spout sender that carries the test picture. Windows only.
 - `tools/pwpattern/`: publishes a PipeWire video node that carries the test picture, or the three nodes of a Mikan client. Linux only.
+- `tools/syphonpattern/`: publishes a Syphon server that carries the test picture, or the three servers of a Mikan client. macOS only.
 - `tools/clientbench/`: keeps a Mikan client's color, depth and shadow senders on disk, and measures depth through candidate atlas layouts, an encoder and the decoder. Windows only.
 - `tools/get_ice_servers.py`: writes a file of short-lived ICE servers for `taptest`.
 - `branding/generic/`: the icon the app builds with, a plain juice carton, as `icon.svg` and the `icon.ico` made from it.
-- `cmake/`: how the build finds libdatachannel and builds the parts of the Spout SDK it uses.
+- `cmake/`: how the build finds libdatachannel and Syphon, and builds the parts of the Spout SDK it uses.
 - `thirdparty/`: Dear ImGui, the nlohmann JSON header, the cpp-httplib header and the font the app's window is drawn in. They are in git.
 - `deps/`: the downloaded dependencies. Not in git.
-- `tools/package.py`: assembles the release zip from a built tree.
+- `tools/package.py`: assembles the release zip from a built tree, on Windows and on macOS.
 
 ## Getting MikanTap
 
 A release is a zip on the [releases page](https://github.com/MikanXR/MikanTap/releases), `MikanTap_<version>_Win64.zip`. Extract it into a folder of its own and run `MikanTap.exe`. Nothing needs installing. The zip also holds `spoutpattern.exe`, a test sender, and the licenses of what it carries.
+
+For a Mac with Apple silicon on macOS 14 or newer the zip is `MikanTap_<version>_MacArm64.zip`. Extract it and open `MikanTap`. It is signed, and checked by Apple's notary service. The zip also holds `syphonpattern`, a test sender.
 
 The rest of this page is for building it.
 
@@ -103,7 +106,7 @@ ctest --test-dir build --output-on-failure
 - **The frame is built on the graphics card** as on Windows, through an OpenGL context that has no window. A sender's buffer that arrives as a DMA-BUF is read on the card, and one that arrives as plain memory is loaded into a texture. The NVIDIA encoder reads the frame as a texture. The VAAPI encoder gets it copied into its surface on the card. Where a driver refuses any of that, MikanTap goes through memory and the status line says which path is live. `--cpu-atlas` picks the path through memory.
 - **The window** is drawn with SDL2 and OpenGL under X11, which includes XWayland. It is drawn at a scale of 1 unless `MIKANTAP_SCALE` gives another, such as `MIKANTAP_SCALE=1.5`. It has no icon yet.
 - **The settings** are in `$XDG_CONFIG_HOME/MikanTap`, or `~/.config/MikanTap` where that is not set.
-- `spoutpattern`, `clientbench`, `tools/package.py` and the release workflow are for Windows.
+- `spoutpattern` and `clientbench` are for Windows, and there is no Linux release.
 
 ### pwpattern
 
@@ -152,13 +155,61 @@ Not run anywhere yet:
 
 `docs/steam-machine.md` has the steps of the Steam Machine run and what it printed.
 
+## macOS
+
+MikanTap builds on a Mac with Apple silicon, for macOS 14 or newer, with the compiler of Xcode's command line tools, CMake and Ninja. A Mac tap speaks the same wire as a Windows one, so it sends to an editor on Windows with no change at the editor.
+
+### Build
+
+```
+sh SetupDeps_macOS.sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+- `SetupDeps_macOS.sh` builds two static libraries into `deps/`: OpenSSL 3.5.4 and Syphon, at the commit the MikanXR editor is built with. A build links no library of Homebrew's, since one built there is built for the macOS it was built on.
+- CMake fetches the libdatachannel v0.25.0 source with git when it configures and builds it into the programs, against that OpenSSL. So the programs link only frameworks of the system, and nothing is copied beside them.
+- The relay's certificate is checked against the roots in `/etc/ssl/cert.pem`, which macOS carries.
+- The app is a bundle, `build/app/MikanTap.app`. Its program is `build/app/MikanTap.app/Contents/MacOS/MikanTap`, which takes `--headless` and the other options.
+- A test whose hardware the machine lacks says so and passes.
+
+### What differs from Windows
+
+- **The sender is a Syphon server.** `MikanTap --list-senders` prints the servers running now, each as its application's name, then its own name when it has one: `Simple Server: Main`. `--sender` takes that, or the server's own name where one server has it. Where two read the same, the one listed last is taken. A Syphon server carries no frame index, as a Spout sender carries none.
+- **A Mikan client** on macOS publishes its color, depth and shadow as three Syphon servers, and MikanTap reads those where it reads three Spout senders on Windows, each time the client says it has published.
+- **The encoders** are `vt`, VideoToolbox on the graphics card, and `vt-soft`, VideoToolbox's software encoder. The decoder is VideoToolbox's. With the `lowdelay` rate mode `vt` uses the card's low latency rate control, which may leave a frame out to hold the bitrate. Frames are numbered as they are sent, so the editor sees no gap where one was left out.
+- **The frame is built on the graphics card** with Metal, into the two planes of the pixel buffer the encoder reads, so nothing is copied between the two. `--cpu-atlas` picks the path through memory.
+- **The window** is drawn with AppKit and Metal.
+- **The settings** are in `~/Library/Application Support/MikanTap`.
+- **macOS asks** the first time whether MikanTap may find devices on the local network, which is how an editor on the same network is reached.
+- `spoutpattern`, `pwpattern` and `clientbench` are not built.
+
+### syphonpattern
+
+`syphonpattern` is the macOS counterpart of `spoutpattern`. It publishes the same test picture as a Syphon server:
+
+```
+build/tools/syphonpattern/syphonpattern --name MikanTapPattern --size 1280x720 --fps 60
+build/app/MikanTap.app/Contents/MacOS/MikanTap --headless --capture-check --sender MikanTapPattern --seconds 5
+```
+
+`--client` publishes `<name>_color`, `<name>_depth` and `<name>_shadow` as a Mikan client does, with depth and shadow at half size. Both programs have to run in the same login session: a server started at the desktop is not seen from an ssh session.
+
+### What has been run on macOS
+
+One machine has run it, a Mac with an M3 Max, with the editor on a Windows PC and the public relay between them:
+
+- The tests pass, 16 of 16. The atlas built on the card is the atlas built in memory, with no code value different.
+- One sender's picture was sent to the editor, headless, with the frame built in memory and with it built on the card, and no frame arrived unshowable.
+
 ## Tests
 
 ```
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The tests use no network beyond the machine's own addresses. `test_tap_video` runs the Microsoft software H.264 encoder and decoder, which Windows 10 and 11 carry. On Linux it runs x264 and FFmpeg's decoder through libavcodec.
+The tests use no network beyond the machine's own addresses. `test_tap_video` runs the Microsoft software H.264 encoder and decoder, which Windows 10 and 11 carry. On Linux it runs x264 and FFmpeg's decoder through libavcodec, and on macOS VideoToolbox's software encoder and its decoder.
 
 ## Releasing
 
@@ -169,11 +220,14 @@ To cut a release, set the version, commit, and push a tag `v<version>`. The Rele
 - refuses a tag that does not match the version
 - builds with the official icon from the private `MikanXR/MikanBranding` repository, read through the `MIKAN_BRANDING_DEPLOY_KEY` secret, and refuses a tagged release without it
 - runs the tests
-- assembles the zip with `tools/package.py`
-- extracts the zip and runs both programs from it
-- drafts a GitHub release with the zip attached
+- on macOS, signs the app and `syphonpattern` with the Developer ID certificate and has Apple's notary service check them, and refuses a tagged release without the secrets for either
+- assembles a zip on each of Windows and macOS with `tools/package.py`
+- extracts each zip and runs both of its programs from it
+- drafts a GitHub release with the two zips attached
 
-The draft is published by hand, after its notes and its zip have been read. A manual run of the workflow is a dry run: it does everything but the tag check and the draft, and leaves the zip as a workflow artifact.
+The macOS job reads five secrets, which the head of `.github/workflows/release.yml` lists. Without them it signs ad hoc, which runs on the machine that built it and nowhere else.
+
+The draft is published by hand, after its notes and its zips have been read. A manual run of the workflow is a dry run: it does everything but the tag check and the draft, and leaves the zips as workflow artifacts.
 
 ```
 gh workflow run release.yml
@@ -185,7 +239,9 @@ The same zip is made by hand from a built tree:
 python tools/package.py --build-dir build
 ```
 
-It writes `dist/MikanTap_<version>_Win64.zip`. The zip is an allowlist: the two programs, `datachannel.dll`, the three VC++ runtime DLLs they import, `LICENSE`, `NOTICE.md`, a `README.txt` and the license texts. A release is not code signed, so Windows warns about it the first time it is run.
+On Windows it writes `dist/MikanTap_<version>_Win64.zip`. The zip is an allowlist: the two programs, `datachannel.dll`, the three VC++ runtime DLLs they import, `LICENSE`, `NOTICE.md`, a `README.txt` and the license texts. The Windows release is not code signed, so Windows warns about it the first time it is run.
+
+On macOS it writes `dist/MikanTap_<version>_MacArm64.zip`, with `MikanTap.app` and `syphonpattern` as the build left them and the same texts. `tools/macos_sign_bundle.sh` signs the two, ad hoc unless `MIKANTAP_CODESIGN_IDENTITY` names an identity, and `tools/macos_notarize.sh` has the notary service check them. Both run before the zip is made.
 
 ## The MikanTap app
 
@@ -313,8 +369,9 @@ build\tools\spoutpattern\Release\spoutpattern.exe --verify --name MikanTapPatter
 MikanTap is under the license in `LICENSE`. The code it carries or compiles in from others is under its own license. `NOTICE.md` is the list a release ships, with libdatachannel and the libraries inside its DLL.
 
 - `spoutpattern` and the app compile in source from the Spout SDK, which is under the BSD 2-Clause license in `deps/Spout2-2.007h/LICENSE`.
-- Dear ImGui 1.92.9, in `thirdparty/imgui`, is under the MIT license in `thirdparty/imgui/LICENSE.txt`. The copy holds its core, its Win32 and Direct3D 11 backends for Windows, and its SDL2 and OpenGL 3 backends for Linux.
+- Dear ImGui 1.92.9, in `thirdparty/imgui`, is under the MIT license in `thirdparty/imgui/LICENSE.txt`. The copy holds its core, its Win32 and Direct3D 11 backends for Windows, its SDL2 and OpenGL 3 backends for Linux, and its AppKit and Metal backends for macOS.
 - JSON for Modern C++ 3.11.3 by Niels Lohmann, in `thirdparty/nlohmann_json`, is under the MIT license in `thirdparty/nlohmann_json/LICENSE.MIT`.
 - cpp-httplib 0.70.0 by Yuji Hirose, in `thirdparty/cpp-httplib`, is under the MIT license in `thirdparty/cpp-httplib/LICENSE`. The app serves a Mikan client's model geometry with it.
 - Mochiy Pop One by the Mochiypop Project Authors, in `thirdparty/fonts/MochiyPopOne`, is under the SIL Open Font License 1.1 in `thirdparty/fonts/MochiyPopOne/OFL.txt`. The app's executable holds a copy of the font.
 - A Linux build links libraries of the system and carries none of them: FFmpeg's libavcodec and libavutil under the LGPL 2.1 or later, PipeWire under the MIT license, SDL2 under the zlib license, and the system's OpenGL and EGL libraries. It builds libdatachannel v0.25.0 from source into the programs, under the Mozilla Public License 2.0, with the libjuice, libSRTP and usrsctp that come with that source, and links the system's OpenSSL.
+- A macOS build compiles in Syphon, which is under the BSD 2-Clause license in `deps/syphon/LICENSE.txt`, and builds libdatachannel from source as a Linux build does, against OpenSSL 3.5.4 under the Apache License 2.0 in `deps/openssl/LICENSE.txt`.
