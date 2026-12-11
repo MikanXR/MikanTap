@@ -1,7 +1,17 @@
 cmake_minimum_required(VERSION 3.21)
 
+# A macOS build is for Apple silicon on macOS 14 or newer, as the MikanXR
+# editor's is. Both are read by project(), so they are set ahead of it.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "The oldest macOS a build runs on")
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "The processor a macOS build is for")
+
 # The version a release is tagged with: v<VERSION>. tools/package.py reads it from this line.
-project(MikanTap VERSION 0.3.0 LANGUAGES CXX)
+project(MikanTap VERSION 0.4.0 LANGUAGES CXX)
+
+if(APPLE)
+	# Metal, Syphon and AppKit are reached from Objective-C++.
+	enable_language(OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,7 +75,7 @@ add_subdirectory(codec)
 
 # PipeWire, which is how programs on Linux share pictures. The app reads its
 # senders through it and the test sender publishes through it.
-if(NOT WIN32)
+if(UNIX AND NOT APPLE)
 	find_package(PkgConfig REQUIRED)
 	pkg_check_modules(MIKANTAP_PIPEWIRE IMPORTED_TARGET GLOBAL libpipewire-0.3)
 endif()
@@ -75,12 +85,18 @@ if(MIKANTAP_BUILD_TOOLS OR MIKANTAP_BUILD_TESTS OR MIKANTAP_BUILD_APP)
 	add_subdirectory(testpicture)
 endif()
 
+if(APPLE)
+	include(cmake/Syphon.cmake)
+endif()
+
 if(MIKANTAP_BUILD_TOOLS)
 	add_subdirectory(tools/taptest)
 
 	if(WIN32)
 		add_subdirectory(tools/spoutpattern)
 		add_subdirectory(tools/clientbench)
+	elseif(TARGET mikantap_syphon)
+		add_subdirectory(tools/syphonpattern)
 	elseif(TARGET PkgConfig::MIKANTAP_PIPEWIRE)
 		add_subdirectory(tools/pwpattern)
 	endif()

@@ -172,6 +172,13 @@ private:
 		rtc::WebSocket::Configuration config;
 		config.pingInterval= k_pingInterval;
 
+#ifdef __APPLE__
+		// The OpenSSL a macOS build links is built for it and knows of no root
+		// certificates, so the relay's certificate is checked against the ones
+		// macOS keeps.
+		config.caCertificatePemFile= "/etc/ssl/cert.pem";
+#endif
+
 		const uint64_t generation= ++m_generation;
 		auto closedSignal= std::make_shared<SocketClosedSignal>();
 

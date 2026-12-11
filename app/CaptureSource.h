@@ -6,6 +6,8 @@
 
 #ifdef _WIN32
 #include "SpoutCapture.h"
+#elif defined(__APPLE__)
+#include "SyphonCapture.h"
 #else
 #include "PipeWireCapture.h"
 #endif
@@ -18,7 +20,7 @@
 
 // Where a session's pictures come from: one sender, or the three a Mikan
 // client publishes its color, depth and shadow on. A sender is a Spout sender
-// on Windows and a PipeWire video node on Linux.
+// on Windows, a PipeWire video node on Linux and a Syphon server on macOS.
 
 namespace mikantap
 {
@@ -30,6 +32,8 @@ namespace mikantap::app
 // What reads one sender into memory on this platform
 #ifdef _WIN32
 using SenderCapture= SpoutCapture;
+#elif defined(__APPLE__)
+using SenderCapture= SyphonCapture;
 #else
 using SenderCapture= PipeWireCapture;
 #endif

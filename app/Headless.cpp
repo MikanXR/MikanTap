@@ -10,6 +10,10 @@
 #include <csignal>
 #endif
 
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -47,8 +51,27 @@ void stopOnInterrupt()
 	sigaction(SIGHUP, &action, nullptr);
 }
 
+#ifdef __APPLE__
+const char* const k_senderKind= "Syphon server";
+#else
 const char* const k_senderKind= "PipeWire node";
 #endif
+#endif
+
+// Waits on the main thread. On macOS the main run loop turns meanwhile, which
+// is where a Syphon server is heard of.
+void waitOnMainThread(std::chrono::milliseconds time)
+{
+#ifdef __APPLE__
+	const auto until= std::chrono::steady_clock::now() + time;
+
+	CFRunLoopRunInMode(kCFRunLoopDefaultMode, std::chrono::duration<double>(time).count(), false);
+	// A run loop with nothing to wait on returns at once.
+	std::this_thread::sleep_until(until);
+#else
+	std::this_thread::sleep_for(time);
+#endif
+}
 
 // Whether a run of this many seconds is over. 0 runs until Ctrl+C.
 bool isRunOver(std::chrono::steady_clock::time_point start, int seconds)
@@ -130,7 +153,7 @@ int runHeadless(const HeadlessOptions& options)
 
 	while (!isRunOver(start, options.seconds))
 	{
-		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		waitOnMainThread(std::chrono::milliseconds(50));
 
 		const TapSessionSnapshot snapshot= session.getSnapshot();
 
@@ -225,7 +248,7 @@ int runCaptureCheck(const HeadlessOptions& options)
 			picturesThisSecond= 0;
 		}
 
-		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		waitOnMainThread(std::chrono::milliseconds(5));
 	}
 
 	std::printf("%d pictures with a readable frame index, %d without\n", readableFrames, unreadableFrames);

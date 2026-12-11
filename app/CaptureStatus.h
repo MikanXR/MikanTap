@@ -4,7 +4,7 @@
 #include <string>
 
 // The state of one capture, whatever it reads from: a Spout sender on Windows,
-// a PipeWire video node on Linux.
+// a PipeWire video node on Linux, a Syphon server on macOS.
 
 namespace mikantap::app
 {
@@ -21,7 +21,7 @@ enum class CaptureState
 	// The sender's texture is not 8 bits a channel
 	unsupportedFormat,
 	// What the capture reads through could not be opened: Direct3D 11 on
-	// Windows, the PipeWire daemon on Linux
+	// Windows, the PipeWire daemon on Linux, Metal on macOS
 	failed,
 };
 
@@ -35,7 +35,7 @@ struct CaptureStatus
 	int width= 0;
 	int height= 0;
 	// The sender's format as a number: a DXGI format on Windows, a PipeWire
-	// video format on Linux
+	// video format on Linux, a Metal pixel format on macOS
 	int textureFormat= 0;
 	uint64_t picturesCaptured= 0;
 };

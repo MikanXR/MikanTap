@@ -1,13 +1,23 @@
 name: Release
 
-# Pushing a v<version> tag builds the release configuration on Windows and drafts a GitHub
-# release with MikanTap_<version>_Win64.zip attached. The draft is never published
-# automatically: the notes and the zip get a human read first.
+# Pushing a v<version> tag builds the release configuration on Windows and on macOS and
+# drafts a GitHub release with MikanTap_<version>_Win64.zip and
+# MikanTap_<version>_MacArm64.zip attached. The draft is never published automatically:
+# the notes and the zips get a human read first.
 #
-# The build job uploads the zip as a workflow artifact, and the draft job, on a tag push
-# only, collects it. A manual run is a dry run: it builds, tests, packages, checks and
-# uploads the same zip as a workflow artifact, but skips the tag check and the draft
+# Each build job uploads its zip as a workflow artifact, and the draft job, on a tag push
+# only, collects them. A manual run is a dry run: it builds, tests, packages, checks and
+# uploads the same zips as workflow artifacts, but skips the tag check and the draft
 # release, so it publishes nothing.
+#
+# The macOS job signs with a Developer ID and has Apple's notary service check the
+# result when the repository holds these secrets, and signs ad hoc without them:
+#   MACOS_CERTIFICATE_P12_BASE64   the Developer ID Application certificate and its key,
+#                                  exported as a .p12 file, in base64
+#   MACOS_CERTIFICATE_PASSWORD     the password of that .p12 file
+#   MACOS_NOTARY_KEY_P8_BASE64     an App Store Connect API key's .p8 file, in base64
+#   MACOS_NOTARY_KEY_ID            that key's id
+#   MACOS_NOTARY_ISSUER_ID         the id of the team that issued it
 # gh workflow run release.yml
 on:
   push:
@@ -149,9 +159,175 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  release-macos:
+    # Apple silicon, the image the build workflow tests on
+    runs-on: macos-15
+
+    env:
+      # A step cannot read a secret in its condition, so the steps test these
+      HAS_BRANDING_KEY: ${{ secrets.MIKAN_BRANDING_DEPLOY_KEY != '' }}
+      HAS_SIGNING_KEYS: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 != '' && secrets.MACOS_NOTARY_KEY_P8_BASE64 != '' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the tag against CMakeLists.txt
+        if: github.event_name == 'push'
+        run: |
+          expected="v$(python3 tools/package.py --print-version)"
+          if [ "$expected" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match CMakeLists.txt, which says $expected."
+            echo "Set the project VERSION in CMakeLists.txt or retag, then push again."
+            exit 1
+          fi
+          echo "Tag $GITHUB_REF_NAME matches CMakeLists.txt"
+
+      # The compiler and CMake are on the runner already
+      - name: Install Ninja
+        run: command -v ninja > /dev/null || brew install ninja
+
+      # The key the build workflow caches under
+      - name: Cache dependencies
+        id: cache-deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps
+          key: deps-${{ runner.os }}-${{ hashFiles('SetupDeps_macOS.sh', 'tools/patches/syphon-metal-shader-from-source.patch') }}
+
+      - name: Fetch dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: sh SetupDeps_macOS.sh
+
+      # As in the Windows job: the bundle's icon is made from the branding folder's
+      - name: Checkout branding
+        if: env.HAS_BRANDING_KEY == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MikanXR/MikanBranding
+          ref: v3
+          ssh-key: ${{ secrets.MIKAN_BRANDING_DEPLOY_KEY }}
+          path: branding/official
+          persist-credentials: false
+
+      # macOS opens a downloaded app only when Apple's notary service has passed it
+      - name: Require branding and signing for a tagged release
+        if: github.repository_owner == 'MikanXR' && startsWith(github.ref, 'refs/tags/')
+        run: |
+          if [ ! -f branding/official/mikantap/icon.ico ]; then
+            echo "::error::A tagged MikanTap release needs the branding checkout, and it is missing. Check the MIKAN_BRANDING_DEPLOY_KEY secret."
+            exit 1
+          fi
+          if [ "$HAS_SIGNING_KEYS" != "true" ]; then
+            echo "::error::A tagged MikanTap release for macOS needs the signing certificate and the notary key, and one is missing. Check the MACOS_ secrets."
+            exit 1
+          fi
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run the tests
+        run: ctest --test-dir build --output-on-failure
+
+      # The certificate goes into a keychain of this run's own. The identity is passed on
+      # as its hash, which names no one in the log.
+      - name: Import the signing certificate
+        if: env.HAS_SIGNING_KEYS == 'true'
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          echo "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$MACOS_CERTIFICATE_PASSWORD" \
+            -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ { print $2; exit }')"
+          if [ -z "$identity" ]; then
+            echo "::error::The certificate in MACOS_CERTIFICATE_P12_BASE64 is not a Developer ID Application certificate with its key."
+            exit 1
+          fi
+          echo "MIKANTAP_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      # Ad hoc where the step above did not run
+      - name: Sign
+        run: sh tools/macos_sign_bundle.sh build/app/MikanTap.app build/tools/syphonpattern/syphonpattern
+
+      - name: Notarize
+        if: env.HAS_SIGNING_KEYS == 'true'
+        env:
+          MACOS_NOTARY_KEY_P8_BASE64: ${{ secrets.MACOS_NOTARY_KEY_P8_BASE64 }}
+          MIKANTAP_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MIKANTAP_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          export MIKANTAP_NOTARY_KEY="$RUNNER_TEMP/notary_key.p8"
+          echo "$MACOS_NOTARY_KEY_P8_BASE64" | base64 --decode > "$MIKANTAP_NOTARY_KEY"
+          sh tools/macos_notarize.sh build/app/MikanTap.app build/tools/syphonpattern/syphonpattern
+          rm "$MIKANTAP_NOTARY_KEY"
+
+      - name: Package
+        run: python3 tools/package.py --build-dir build --out dist
+
+      # Extract the zip and run both programs from the extracted folder, each with a
+      # flag that needs no graphics card or window, then check what macOS will check
+      # when a person opens the app.
+      - name: Smoke test the zip
+        run: |
+          mkdir smoke
+          ditto -x -k dist/MikanTap_*_MacArm64.zip smoke
+          cd smoke
+          tap=MikanTap.app/Contents/MacOS/MikanTap
+          test -x "$tap" || { echo "MikanTap.app is not at the zip root"; exit 1; }
+          expected="MikanTap $(python3 ../tools/package.py --print-version)"
+          actual="$("$tap" --version)"
+          if [ "$actual" != "$expected" ]; then
+            echo "MikanTap --version printed '$actual', expected '$expected'"
+            exit 1
+          fi
+          echo "$actual"
+          # No runner can be a Mikan client's other end, so the options are all it can say
+          # of client mode
+          help="$("$tap" --help)"
+          for option in "--mode client" "--client-port" "--cpu-atlas"; do
+            if ! grep -qF -- "$option" <<< "$help"; then
+              echo "MikanTap --help does not list $option"
+              exit 1
+            fi
+          done
+          ./syphonpattern --help
+          # Neither program may need a library the system does not carry
+          if otool -L "$tap" syphonpattern | grep -v -e ':$' -e '/System/Library/' -e '/usr/lib/'; then
+            echo "a program links a library that is not the system's"
+            exit 1
+          fi
+          codesign --verify --strict --verbose=2 MikanTap.app
+          codesign --verify --strict --verbose=2 syphonpattern
+          if [ "$HAS_SIGNING_KEYS" = "true" ]; then
+            xcrun stapler validate MikanTap.app
+            spctl --assess --type execute --verbose=2 MikanTap.app
+          fi
+
+      # The draft job takes the zip from here, and a dry run stops here
+      - name: Upload release artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: MikanTap-Release-macOS
+          path: dist/MikanTap_*_MacArm64.zip
+          if-no-files-found: error
+          retention-days: 14
+
   draft-release:
     if: github.event_name == 'push'
-    needs: [release-windows]
+    needs: [release-windows, release-macos]
     runs-on: ubuntu-24.04
 
     # Creates a release object on this repository
@@ -159,7 +335,7 @@ jobs:
       contents: write
 
     steps:
-      - name: Download the release artifact
+      - name: Download the release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: MikanTap-Release-*
@@ -172,5 +348,5 @@ jobs:
         run: |
           ls -l dist
           gh release create "$GITHUB_REF_NAME" \
-            dist/MikanTap_*_Win64.zip \
+            dist/MikanTap_*_Win64.zip dist/MikanTap_*_MacArm64.zip \
             --repo "$GITHUB_REPOSITORY" --draft --generate-notes --verify-tag

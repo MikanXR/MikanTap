@@ -3,11 +3,13 @@
 
     python tools/package.py --build-dir build
 
-It writes dist/MikanTap_<version>_Win64.zip. <version> is the VERSION of the
-project() call in CMakeLists.txt.
+On Windows it writes dist/MikanTap_<version>_Win64.zip, and on macOS
+dist/MikanTap_<version>_MacArm64.zip. <version> is the VERSION of the project()
+call in CMakeLists.txt.
 
-The zip is flat: MikanTap.exe and everything it needs at run time sit at the zip
-root, so the extracted folder runs as it is on a machine with nothing installed.
+The Windows zip is flat: MikanTap.exe and everything it needs at run time sit at
+the zip root, so the extracted folder runs as it is on a machine with nothing
+installed.
 
 The contents are an allowlist, not a copy of the build folders, which also hold
 import libraries and the other tools.
@@ -21,6 +23,18 @@ import libraries and the other tools.
   from tools/             release_readme.txt, as README.txt
   into licenses/          the license text of everything the zip carries from
                           others
+
+The macOS zip holds MikanTap.app and syphonpattern at its root, as the build
+left them: a release signs them and has Apple's notary service check them
+before this script runs. Both link only frameworks of the system, so there is
+no library to carry.
+
+  from the build folder   MikanTap.app and syphonpattern, and the license
+                          texts of libdatachannel and what it holds, whose
+                          source the build fetched
+  from deps/              the license texts of OpenSSL and Syphon
+  from the repo root      LICENSE and NOTICE.md
+  from tools/             release_readme_macos.txt, as README.txt
 
 The release workflow runs this script, and so does a release cut by hand.
 """
@@ -58,6 +72,21 @@ ROOT_FILES = {
     "tools/release_readme.txt": "README.txt",
 }
 
+MAC_ROOT_FILES = {
+    "LICENSE": "LICENSE",
+    "NOTICE.md": "NOTICE.md",
+    "tools/release_readme_macos.txt": "README.txt",
+}
+
+# macOS: relative to the build folder, and the name each has at the zip root.
+# MikanTap.app is a folder and goes in whole.
+MAC_BINARIES = {
+    "app/MikanTap.app": "MikanTap.app",
+    "tools/syphonpattern/syphonpattern": "syphonpattern",
+}
+
+MAC_APP_EXECUTABLE = "MikanTap.app/Contents/MacOS/MikanTap"
+
 LIBDATACHANNEL_DIR = "deps/libdatachannel/libdatachannel-v0.25.0-windows-x64"
 
 # License texts, relative to the repo root, and where each goes under licenses/
@@ -68,6 +97,28 @@ LICENSES = {
     f"{LIBDATACHANNEL_DIR}/share/licenses/libsrtp.txt": "libdatachannel/libsrtp.txt",
     f"{LIBDATACHANNEL_DIR}/share/licenses/usrsctp.txt": "libdatachannel/usrsctp.txt",
     "deps/Spout2-2.007h/LICENSE": "Spout2/LICENSE",
+}
+
+# The same for the macOS zip
+MAC_LICENSES = {
+    "deps/openssl/LICENSE.txt": "libdatachannel/OpenSSL.txt",
+    "deps/syphon/LICENSE.txt": "Syphon/LICENSE.txt",
+}
+
+# Where the macOS build fetched libdatachannel's source, relative to the build
+# folder, with the license texts taken from it and where each goes under
+# licenses/
+MAC_LIBDATACHANNEL_DIR = "_deps/libdatachannel-src"
+MAC_LIBDATACHANNEL_LICENSES = {
+    "LICENSE": "libdatachannel/LICENSE",
+    "deps/libjuice/LICENSE": "libdatachannel/libjuice.txt",
+    "deps/libsrtp/LICENSE": "libdatachannel/libsrtp.txt",
+    "deps/usrsctp/LICENSE.md": "libdatachannel/usrsctp.txt",
+    "deps/plog/LICENSE": "libdatachannel/plog.txt",
+}
+
+# What both zips carry
+COMMON_LICENSES = {
     "thirdparty/imgui/LICENSE.txt": "imgui/LICENSE.txt",
     "thirdparty/nlohmann_json/LICENSE.MIT": "nlohmann_json/LICENSE.MIT",
     "thirdparty/cpp-httplib/LICENSE": "cpp-httplib/LICENSE",
@@ -150,6 +201,40 @@ def new_stage(path):
     return path
 
 
+def package_mac(version, build_dir, out_dir):
+    name = f"MikanTap_{version}_MacArm64"
+    stage = new_stage(out_dir / name)
+
+    # ditto copies a bundle with its signature and the notary's ticket whole
+    for source, target in MAC_BINARIES.items():
+        if not (build_dir / source).exists():
+            fail(f"missing {build_dir / source}")
+        subprocess.run(["ditto", str(build_dir / source), str(stage / target)], check=True)
+    for source, target in MAC_ROOT_FILES.items():
+        copy_into(stage, ROOT / source, target)
+    for source, target in {**MAC_LICENSES, **COMMON_LICENSES}.items():
+        copy_into(stage, ROOT / source, Path("licenses") / target)
+    for source, target in MAC_LIBDATACHANNEL_LICENSES.items():
+        copy_into(stage, build_dir / MAC_LIBDATACHANNEL_DIR / source, Path("licenses") / target)
+
+    # Python's zipfile drops the mark that makes a file a program, and ditto keeps it
+    zip_path = out_dir / f"{name}.zip"
+    if zip_path.exists():
+        zip_path.unlink()
+    subprocess.run(["ditto", "-c", "-k", str(stage), str(zip_path)], check=True)
+
+    with zipfile.ZipFile(zip_path) as archive:
+        names = archive.namelist()
+        if MAC_APP_EXECUTABLE not in names:
+            fail(f"{MAC_APP_EXECUTABLE} is not in the zip")
+        if archive.testzip() is not None:
+            fail("the zip failed its CRC check")
+
+    shutil.rmtree(stage)
+    size_mb = zip_path.stat().st_size / (1024 * 1024)
+    print(f"wrote {zip_path} ({len(names)} entries, {size_mb:.1f} MB)")
+
+
 def package(args, version, build_dir, out_dir):
     name = f"MikanTap_{version}_Win64"
     stage = new_stage(out_dir / name)
@@ -158,7 +243,7 @@ def package(args, version, build_dir, out_dir):
         copy_into(stage, build_dir / source, target)
     for source, target in ROOT_FILES.items():
         copy_into(stage, ROOT / source, target)
-    for source, target in LICENSES.items():
+    for source, target in {**LICENSES, **COMMON_LICENSES}.items():
         copy_into(stage, ROOT / source, Path("licenses") / target)
     write_nvenc_license(stage)
 
@@ -196,7 +281,7 @@ def main():
     parser.add_argument("--build-dir", default="build", help="the CMake build folder (default build)")
     parser.add_argument("--out", default="dist", help="output folder (default dist)")
     parser.add_argument("--version", help="override the version read from CMakeLists.txt")
-    parser.add_argument("--no-vc-runtime", action="store_true", help="leave the VC++ runtime DLLs out")
+    parser.add_argument("--no-vc-runtime", action="store_true", help="leave the VC++ runtime DLLs out of the Windows zip")
     parser.add_argument("--print-version", action="store_true",
                         help="print the version from CMakeLists.txt and exit")
     args = parser.parse_args()
@@ -213,7 +298,10 @@ def main():
         out_dir = ROOT / out_dir
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    package(args, args.version or read_version(), build_dir, out_dir)
+    if sys.platform == "darwin":
+        package_mac(args.version or read_version(), build_dir, out_dir)
+    else:
+        package(args, args.version or read_version(), build_dir, out_dir)
 
 
 if __name__ == "__main__":

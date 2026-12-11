@@ -2,7 +2,13 @@
 #include "H264Bitstream.h"
 #include "VideoCodec.h"
 
-#ifndef _WIN32
+#if defined(__APPLE__)
+#include "GpuAtlas.h"
+
+#include <CoreVideo/CoreVideo.h>
+
+#include <cstring>
+#elif !defined(_WIN32)
 #include "GlCommon.h"
 #include "GpuAtlas.h"
 #endif
@@ -20,6 +26,9 @@
 // change of bitrate, and the picture is the one that went in. An encoder this
 // machine has no hardware for is passed over. On Linux the hardware encoders
 // are tried again with each frame given as a texture on the encoder's card.
+// On macOS the encoders are VideoToolbox's, on the card and on the processor,
+// and the one on the card is tried again with each frame given as the frame
+// the atlas pass draws.
 
 namespace
 {
@@ -87,9 +96,40 @@ double meanDifference(const std::vector<uint8_t>& nv12, const DecodedFrame& deco
 	return std::max(double(lumaSum) / double(lumaCount), double(chromaSum) / double(chromaCount));
 }
 
+#ifdef __APPLE__
+// Apple's PCI vendor id
+constexpr uint32_t k_appleVendorId= 0x106B;
+
+// A frame's two planes filled from NV12 bytes, through the memory the card
+// and the encoder share
+void fillFrame(mikantap::GpuTexture* frame, const std::vector<uint8_t>& nv12)
+{
+	CVPixelBufferRef buffer= static_cast<CVPixelBufferRef>(frame->texture);
+	const uint8_t* source= nv12.data();
+
+	CVPixelBufferLockBaseAddress(buffer, 0);
+
+	for (size_t plane= 0; plane < 2; plane++)
+	{
+		auto* out= static_cast<uint8_t*>(CVPixelBufferGetBaseAddressOfPlane(buffer, plane));
+		const size_t pitch= CVPixelBufferGetBytesPerRowOfPlane(buffer, plane);
+		const size_t rows= plane == 0 ? size_t(k_height) : size_t(k_height) / 2;
+
+		// A chroma row is as many bytes as a luma row.
+		for (size_t row= 0; row < rows; row++)
+		{
+			std::memcpy(out + row * pitch, source, size_t(k_width));
+			source+= k_width;
+		}
+	}
+
+	CVPixelBufferUnlockBaseAddress(buffer, 0);
+}
+#endif
+
 // textureVendors names the makers, by PCI vendor id, of the cards to give the
 // frames as textures on: the first of them this machine has is used. Empty
-// gives the frames from memory.
+// gives the frames from memory. A Mac has one card, which any maker named gives.
 void testEncoder(const std::string& name, const std::string& rateMode, bool isRequired,
 				 const std::vector<uint32_t>& textureVendors= {})
 {
@@ -105,7 +145,30 @@ void testEncoder(const std::string& name, const std::string& rateMode, bool isRe
 	settings.bitrateKbps= 4000;
 	settings.rateMode= rateMode;
 
-#ifndef _WIN32
+#if defined(__APPLE__)
+	// The card and the frame outlive the encoder that is opened on them.
+	std::unique_ptr<mikantap::GpuContext> card;
+	std::unique_ptr<mikantap::GpuFrameSurface> surface;
+
+	if (!textureVendors.empty())
+	{
+		card= mikantap::GpuContext::create(mikantap::GpuAdapter::hardware, error);
+
+		if (card)
+		{
+			surface= mikantap::GpuFrameSurface::create(*card, k_width, k_height, error);
+		}
+
+		if (!surface)
+		{
+			std::printf("  no such card on this machine: %s\n", error.c_str());
+			return;
+		}
+
+		std::printf("  card: %s\n", card->describe().c_str());
+		settings.device= card->getDevice();
+	}
+#elif !defined(_WIN32)
 	// The card outlives the encoder that is opened on it.
 	std::unique_ptr<mikantap::GpuContext> card;
 	mikantap::GpuTexture texture;
@@ -194,7 +257,14 @@ void testEncoder(const std::string& name, const std::string& rateMode, bool isRe
 
 		bool isEncoded= false;
 
-#ifndef _WIN32
+#if defined(__APPLE__)
+		if (card && encoder->takesTextures())
+		{
+			fillFrame(surface->getFrame(), nv12);
+			isEncoded= encoder->encodeTexture(surface->getFrame(), k_firstIndex + uint32_t(frame), encoded, error);
+		}
+		else
+#elif !defined(_WIN32)
 		if (card && encoder->takesTextures())
 		{
 			{
@@ -275,7 +345,7 @@ void testEncoder(const std::string& name, const std::string& rateMode, bool isRe
 	CHECK(hasKeyframeAfterRequest);
 	CHECK(worstDifference < 6.0);
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 	if (card)
 	{
 		// The encoder goes before the texture it may have been reading.
@@ -298,6 +368,11 @@ int main()
 	testEncoder("mf-nvidia", "cbr", false);
 	testEncoder("mf-amd", "pcvbr", false);
 	testEncoder("mf-intel", "cbr", false);
+#elif defined(__APPLE__)
+	testEncoder("vt", "cbr", false);
+	testEncoder("vt", "vbr", false);
+	testEncoder("vt", "cbr", false, {k_appleVendorId});
+	// lowdelay is left out: it drops frames, and every frame is looked for here.
 #else
 	testEncoder("nvenc", "cbr", false);
 	testEncoder("vaapi", "cbr", false);

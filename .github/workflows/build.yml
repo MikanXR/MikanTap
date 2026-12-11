@@ -1,18 +1,20 @@
 name: Build and test
 
-# Builds the release configuration on Windows and on Linux and runs the tests, which use
-# no network beyond the machine's own addresses, no graphics card and no window. A change
-# that touches only docs runs nothing.
+# Builds the release configuration on Windows, on Linux and on macOS and runs the tests,
+# which use no network beyond the machine's own addresses, no graphics card and no window.
+# A change that touches only docs runs nothing.
 on:
   push:
     branches: [main]
     paths-ignore:
       - '**.md'
       - 'tools/release_readme.txt'
+      - 'tools/release_readme_macos.txt'
   pull_request:
     paths-ignore:
       - '**.md'
       - 'tools/release_readme.txt'
+      - 'tools/release_readme_macos.txt'
 
 permissions:
   contents: read
@@ -112,5 +114,42 @@ jobs:
 
       # The runner has no PipeWire daemon, no NVIDIA card and no VAAPI card: the tests of
       # each say so and pass over it.
+      - name: Run the tests
+        run: ctest --test-dir build --output-on-failure
+
+  build-macos:
+    # Apple silicon, as the release workflow builds
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The compiler and CMake are on the runner already
+      - name: Install Ninja
+        run: command -v ninja > /dev/null || brew install ninja
+
+      # SetupDeps_macOS.sh pins what is built into deps, and applies the patch, so their
+      # hashes are the cache key, which the release workflow shares.
+      - name: Cache dependencies
+        id: cache-deps
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps
+          key: deps-${{ runner.os }}-${{ hashFiles('SetupDeps_macOS.sh', 'tools/patches/syphon-metal-shader-from-source.patch') }}
+
+      - name: Fetch dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: sh SetupDeps_macOS.sh
+
+      # libdatachannel is built from source at the tag cmake/LibDataChannel.cmake pins.
+      # No official branding: this build reads no secret, so a pull request from a fork
+      # builds the same way.
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      # A test whose hardware the runner lacks says so and passes over it
       - name: Run the tests
         run: ctest --test-dir build --output-on-failure

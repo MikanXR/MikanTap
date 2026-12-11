@@ -40,13 +40,30 @@ mikantap_add_test(test_encoders mikantap_codec)
 # Runs the atlas pass on a graphics card, or on a software rasterizer where there is none
 mikantap_add_test(test_gpu_atlas mikantap_codec)
 
+if(APPLE)
+	# The test makes its textures with Metal.
+	set_source_files_properties(test_gpu_atlas.cpp PROPERTIES LANGUAGE OBJCXX COMPILE_OPTIONS -fobjc-arc)
+endif()
+
 # The stand-in for the editor is the app's, built here with the app's JSON library
 mikantap_add_test(test_client_proxy)
 target_sources(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app/ClientProxy.cpp)
 target_include_directories(test_client_proxy PRIVATE ${PROJECT_SOURCE_DIR}/app)
 target_include_directories(test_client_proxy SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/thirdparty/nlohmann_json)
 
-if(TARGET mikantap_patternsender)
+if(APPLE AND TARGET mikantap_patternsender)
+	# The capture of Syphon servers is the app's, tested against servers the
+	# test publishes itself. Passed over where there is no Metal device.
+	mikantap_add_test(test_syphon_capture
+		mikantap_codec mikantap_testpicture mikantap_patternsender mikantap_syphon "-framework CoreFoundation")
+	target_sources(test_syphon_capture PRIVATE
+		${PROJECT_SOURCE_DIR}/app/CaptureStatus.cpp
+		${PROJECT_SOURCE_DIR}/app/SyphonCapture.mm
+		${PROJECT_SOURCE_DIR}/app/SyphonSource.cpp
+	)
+	set_source_files_properties(${PROJECT_SOURCE_DIR}/app/SyphonCapture.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_include_directories(test_syphon_capture PRIVATE ${PROJECT_SOURCE_DIR}/app)
+elseif(TARGET mikantap_patternsender)
 	# The capture of PipeWire video nodes is the app's, tested against nodes the
 	# test publishes itself. Passed over where no PipeWire daemon runs.
 	mikantap_add_test(test_pipewire_capture

@@ -18,6 +18,34 @@ using GpuTexture= ID3D11Texture2D;
 using GpuTarget= ID3D11RenderTargetView;
 } // namespace mikantap
 
+#elif defined(__APPLE__)
+
+namespace mikantap
+{
+class GpuContext;
+
+// On macOS the device is the GpuContext, which holds the Metal device.
+using GpuDevice= GpuContext;
+
+// A Metal texture of 8 bits a channel, as an id<MTLTexture> that this does not
+// keep alive. Row 0 is the top of the picture, here and in every texture and
+// target of this code. The frame an encoder takes is the one exception to the
+// pointer: there it is the CVPixelBufferRef whose two planes were drawn.
+struct GpuTexture
+{
+	void* texture= nullptr;
+	int width= 0;
+	int height= 0;
+};
+
+// A place a pass draws: an id<MTLTexture> of one channel for luma, or of two
+// for chroma
+struct GpuTarget
+{
+	void* texture= nullptr;
+};
+} // namespace mikantap
+
 #else
 
 namespace mikantap

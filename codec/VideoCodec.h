@@ -17,7 +17,8 @@ struct EncoderSettings
 	int bitrateKbps= 8000;
 	// How the encoder holds the bitrate: cbr, pcvbr (peak constrained), vbr, or
 	// lowdelay. Not every encoder has every mode. The VAAPI encoder also has
-	// cqp, a fixed quality that holds no bitrate, for measuring only.
+	// cqp, a fixed quality that holds no bitrate, for measuring only. Under
+	// lowdelay the Mac's card may return no frame for one it was given.
 	std::string rateMode= "cbr";
 	// Hold the rate control's buffer to this many frames of bitrate, so a
 	// keyframe cannot run far over a normal frame. 0 leaves the encoder's default.
@@ -62,6 +63,7 @@ public:
 	// device it was opened with. The texture is read before this returns. On
 	// Linux the texture is of one channel and half as tall again as the
 	// picture, with the chroma rows under the luma rows as they lie in memory.
+	// On macOS its pointer is the CVPixelBufferRef whose two planes were drawn.
 	virtual bool encodeTexture(mikantap::GpuTexture* nv12, uint32_t frameIndex, std::vector<EncodedFrame>& finished,
 							   std::string& error)
 	{
@@ -81,13 +83,15 @@ public:
 	virtual std::string describeRunning() const { return {}; }
 };
 
-// name is one of mf-soft, mf-nvidia, mf-amd, mf-intel, nvenc on Windows, and one
-// of soft, vaapi, nvenc on Linux.
+// name is one of mf-soft, mf-nvidia, mf-amd, mf-intel, nvenc on Windows, one of
+// soft, vaapi, nvenc on Linux, and one of vt, vt-soft on macOS.
 std::unique_ptr<VideoEncoder> createVideoEncoder(const std::string& name, std::string& error);
 
 // The encoder every machine has, which runs on the processor
 #ifdef _WIN32
 constexpr const char* k_softwareEncoderName= "mf-soft";
+#elif defined(__APPLE__)
+constexpr const char* k_softwareEncoderName= "vt-soft";
 #else
 constexpr const char* k_softwareEncoderName= "soft";
 #endif

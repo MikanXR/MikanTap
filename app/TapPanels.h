@@ -9,7 +9,7 @@
 
 // What MikanTap's window shows, which is the same on every system. The window
 // itself, and the texture the captured picture is drawn from, are each
-// system's own: TapWindowWin32.cpp and TapWindowSdl.cpp.
+// system's own: TapWindowWin32.cpp, TapWindowSdl.cpp and TapWindowMac.mm.
 
 namespace mikantap::app
 {

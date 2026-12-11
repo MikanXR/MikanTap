@@ -19,6 +19,8 @@ const char* describeCaptureState(CaptureState state)
 	case CaptureState::failed:
 #ifdef _WIN32
 		return "Direct3D 11 could not be opened";
+#elif defined(__APPLE__)
+		return "Metal could not be opened";
 #else
 		return "the PipeWire daemon could not be reached";
 #endif

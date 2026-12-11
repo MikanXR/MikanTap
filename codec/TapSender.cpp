@@ -12,7 +12,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <wrl/client.h>
-#else
+#elif !defined(__APPLE__)
 #include "GlCommon.h"
 #endif
 
@@ -44,7 +44,11 @@ constexpr int k_nvencBufferFrames= 1;
 // How much of each new timing goes into the running average
 constexpr double k_timingBlend= 1.0 / 16.0;
 
-#ifndef _WIN32
+#if defined(__APPLE__)
+// The encoders worth trying on this machine, best first: the one on the
+// graphics card, which every Apple silicon Mac has, then the software one.
+std::vector<std::string> listEncodersForThisMachine() { return {"vt", "vt-soft"}; }
+#elif !defined(_WIN32)
 // The encoders worth trying on this machine, best first: NVIDIA's own where
 // there is an NVIDIA card, then VAAPI where there is an AMD or Intel card, then
 // the software one. The kernel lists each card's maker beside its render node.
@@ -220,7 +224,7 @@ public:
 		MIKANTAP_ZONE("submit textures");
 
 		bool hasFailed= false;
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 		// One hold of the context for the drawing and the encoding together
 		const GpuScope scope(gpu);
 #endif
@@ -353,8 +357,6 @@ public:
 
 		MIKANTAP_PLOT("encode ms", encodeMs);
 		MIKANTAP_FRAME_SENT();
-		const uint32_t frameIndex= m_nextFrameIndex;
-
 		m_nextFrameIndex++;
 
 		for (const EncodedFrame& frame : finished)
@@ -363,8 +365,13 @@ public:
 
 			const int64_t framePublishedIndex= takePublishedIndex(frame.frameIndex);
 
-			m_link->sendFrame(frame.data.data(), frame.data.size(), frame.frameIndex, frame.isKeyframe,
+			// A frame goes out under a count of the frames sent, which is not
+			// the index it was encoded under once an encoder has dropped one:
+			// the other end reads a gap in the indices as a frame that was
+			// lost on the way, and asks for a keyframe.
+			m_link->sendFrame(frame.data.data(), frame.data.size(), m_nextSentIndex, frame.isKeyframe,
 							  m_settings.layout == StreamLayout::client ? &framePublishedIndex : nullptr);
+			m_nextSentIndex++;
 		}
 
 		std::string encoderNote= m_encoder->describeRunning();
@@ -372,8 +379,8 @@ public:
 		std::lock_guard<std::mutex> lock(m_statsMutex);
 		m_encoderNote= std::move(encoderNote);
 		m_encodeMs= m_encodeMs == 0.0 ? encodeMs : m_encodeMs + (encodeMs - m_encodeMs) * k_timingBlend;
-		m_framesEncoded++;
-		m_lastFrameIndex= frameIndex;
+		m_framesEncoded+= finished.size();
+		m_lastFrameIndex= m_nextSentIndex - 1;
 	}
 
 	bool sendMessage(const std::string& message) override { return m_link->sendMessage(message); }
@@ -445,7 +452,105 @@ private:
 		return -1;
 	}
 
-#ifndef _WIN32
+#if defined(__APPLE__)
+	// Everything made on m_gpu goes, the encoder first where it was opened on it.
+	void releaseGpuObjects()
+	{
+		if (m_isEncoderOnGpu)
+		{
+			m_encoder.reset();
+			m_atlasWidth= 0;
+			m_atlasHeight= 0;
+			m_isEncoderOnGpu= false;
+		}
+
+		m_gpuSurface.reset();
+		m_gpuAtlas.reset();
+		m_gpu= nullptr;
+		m_isAtlasTexture= false;
+	}
+
+	bool encodeAtlasTexture(std::vector<EncodedFrame>& finished, std::string& error)
+	{
+		MIKANTAP_ZONE("encode atlas texture");
+
+		return m_encoder->encodeTexture(m_gpuSurface->getFrame(), m_nextFrameIndex, finished, error);
+	}
+
+	// Draws the atlas of these textures on the graphics card, into
+	// m_gpuSurface. False with no error when there is nothing to draw, and
+	// with one when the card cannot do it.
+	bool drawAtlas(GpuContext& gpu, const GpuAtlasSources& sources, int maxPictureWidth, bool isChanged,
+				   int& outAtlasWidth, int& outAtlasHeight, std::string& error)
+	{
+		MIKANTAP_ZONE("draw atlas");
+
+		if (sources.color == nullptr || sources.color->texture == nullptr)
+		{
+			return false;
+		}
+
+		GpuAtlasSize size;
+
+		if (!GpuAtlas::getSize(m_settings.layout, sources.color->width, sources.color->height, maxPictureWidth, size))
+		{
+			return false;
+		}
+
+		if (m_gpu != &gpu || !m_gpuAtlas)
+		{
+			releaseGpuObjects();
+			m_gpu= &gpu;
+			m_gpuAtlas= GpuAtlas::create(gpu, error);
+
+			if (!m_gpuAtlas)
+			{
+				return false;
+			}
+		}
+
+		bool isNew= false;
+
+		if (!m_gpuSurface || size.atlasWidth != m_gpuAtlasWidth || size.atlasHeight != m_gpuAtlasHeight)
+		{
+			// An encoder that reads the old frame goes before the frame does.
+			// It would go for the new size in any case.
+			m_encoder.reset();
+			m_atlasWidth= 0;
+			m_atlasHeight= 0;
+			m_gpuSurface= GpuFrameSurface::create(gpu, size.atlasWidth, size.atlasHeight, error);
+
+			if (!m_gpuSurface)
+			{
+				return false;
+			}
+
+			m_gpuAtlasWidth= size.atlasWidth;
+			m_gpuAtlasHeight= size.atlasHeight;
+			isNew= true;
+		}
+
+		if (isChanged || isNew)
+		{
+			if (!m_gpuAtlas->render(m_settings.layout, sources, size, m_gpuSurface->getLuma(),
+									m_gpuSurface->getChroma(), error))
+			{
+				m_gpuSurface.reset();
+				return false;
+			}
+
+			m_isReadBackStale= true;
+		}
+
+		outAtlasWidth= size.atlasWidth;
+		outAtlasHeight= size.atlasHeight;
+		return true;
+	}
+
+	// One read of the atlas into m_atlas, in place of a read of every picture
+	// that went into it
+	bool readAtlasBack(std::string& error) { return m_gpuSurface->readBack(m_atlas, error); }
+#elif !defined(_WIN32)
 	bool encodeAtlasTexture(std::vector<EncodedFrame>& finished, std::string& error)
 	{
 		MIKANTAP_ZONE("encode atlas texture");
@@ -836,7 +941,11 @@ private:
 			// other way round, so the mode is chosen for each encoder.
 			// On Linux both makers' encoders are reached through VAAPI, where
 			// no rate follows a change without the encoder being opened again.
-			settings.rateMode= name == "mf-amd" ? "pcvbr" : "cbr";
+			// The Mac's card encodes a client's frame in a steady 12 ms under
+			// its low latency rate control and in up to 21 ms without it. That
+			// rate control drops frames to hold the rate, which the count of
+			// frames sent hides from the other end.
+			settings.rateMode= name == "mf-amd" ? "pcvbr" : name == "vt" ? "lowdelay" : "cbr";
 
 			std::string error;
 			std::unique_ptr<VideoEncoder> encoder= createVideoEncoder(name, error);
@@ -883,7 +992,10 @@ private:
 	int m_atlasHeight= 0;
 	int m_encoderKbps= 0;
 	EncoderBudget m_budget;
+	// The index the next frame is given to the encoder under, and the index
+	// the next frame that comes out of it is sent under
 	uint32_t m_nextFrameIndex= 0;
+	uint32_t m_nextSentIndex= 0;
 	std::deque<SubmittedFrame> m_submittedFrames;
 
 	// The atlas pass and what it draws into, made at the first textures and
@@ -895,6 +1007,8 @@ private:
 	ComPtr<ID3D11RenderTargetView> m_gpuLuma;
 	ComPtr<ID3D11RenderTargetView> m_gpuChroma;
 	ComPtr<ID3D11Texture2D> m_gpuStaging;
+#elif defined(__APPLE__)
+	std::unique_ptr<GpuFrameSurface> m_gpuSurface;
 #else
 	GpuTexture m_gpuTexture;
 	GLuint m_gpuFramebuffer= 0;

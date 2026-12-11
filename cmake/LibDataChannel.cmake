@@ -3,8 +3,10 @@
 # A project that already has the target keeps its own. Otherwise Windows uses the
 # prebuilt MSVC package, which carries its TLS library inside the DLL: the one at
 # MIKANTAP_LIBDATACHANNEL_DIR when that is set, else the one unpacked under
-# deps/libdatachannel. Other platforms build the same tag from source against the
-# system OpenSSL.
+# deps/libdatachannel. Other platforms build the same tag from source: Linux
+# against the system OpenSSL, and macOS against the static OpenSSL that
+# SetupDeps_macOS.sh builds under deps/openssl, since macOS has none of its own
+# and a release links no library of Homebrew's.
 
 set(MIKANTAP_LIBDATACHANNEL_TAG v0.25.0)
 
@@ -54,6 +56,21 @@ if(WIN32)
 else()
 	include(FetchContent)
 
+	if(APPLE)
+		set(MIKANTAP_OPENSSL_DIR "${PROJECT_SOURCE_DIR}/deps/openssl" CACHE PATH
+			"The folder of a static OpenSSL built for the deployment target")
+
+		if(NOT EXISTS "${MIKANTAP_OPENSSL_DIR}/lib/libssl.a")
+			message(FATAL_ERROR
+				"OpenSSL was not found in ${MIKANTAP_OPENSSL_DIR} (SetupDeps_macOS.sh builds it), "
+				"or set MIKANTAP_OPENSSL_DIR")
+		endif()
+
+		# Only this OpenSSL: a copy Homebrew installed is never found in its place.
+		set(OPENSSL_ROOT_DIR "${MIKANTAP_OPENSSL_DIR}" CACHE PATH "" FORCE)
+		set(OPENSSL_USE_STATIC_LIBS TRUE)
+	endif()
+
 	set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
 	set(NO_TESTS ON CACHE BOOL "" FORCE)
 
@@ -63,4 +80,12 @@ else()
 		GIT_SUBMODULES_RECURSE ON
 	)
 	FetchContent_MakeAvailable(libdatachannel)
+endif()
+
+# What links libdatachannel names it by this. On macOS it is the static
+# library, so neither the app bundle nor a tool has a library to carry.
+if(APPLE)
+	set(MIKANTAP_LIBDATACHANNEL_TARGET LibDataChannel::LibDataChannelStatic)
+else()
+	set(MIKANTAP_LIBDATACHANNEL_TARGET LibDataChannel::LibDataChannel)
 endif()

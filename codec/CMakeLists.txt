@@ -1,13 +1,13 @@
 # H.264 encoders and the decoder, behind the interfaces in VideoCodec.h, and the
-# picture layer over a link, in TapVideo.h. The atlas, the picture layer and
-# NVIDIA's encoder are the same code everywhere. Windows reaches the other
-# encoders and the decoder through Media Foundation and draws the atlas with
-# Direct3D 11. Linux reaches them through libavcodec and draws the atlas with
-# OpenGL.
+# picture layer over a link, in TapVideo.h. The atlas and the picture layer are
+# the same code everywhere, and NVIDIA's encoder is on Windows and Linux.
+# Windows reaches the other encoders and the decoder through Media Foundation
+# and draws the atlas with Direct3D 11. Linux reaches them through libavcodec
+# and draws the atlas with OpenGL. macOS has VideoToolbox for both and draws
+# the atlas with Metal.
 add_library(mikantap_codec STATIC
 	Atlas.cpp
 	CardClock.cpp
-	NvencEncoder.cpp
 	TapReceiver.cpp
 	TapSender.cpp
 )
@@ -17,12 +17,22 @@ if(WIN32)
 		GpuAtlas.cpp
 		MfDecoder.cpp
 		MfEncoder.cpp
+		NvencEncoder.cpp
 	)
+elseif(APPLE)
+	target_sources(mikantap_codec PRIVATE
+		MetalAtlas.mm
+		VtDecoder.cpp
+		VtEncoder.cpp
+	)
+	# The Metal objects are kept alive by the members that hold them.
+	set_source_files_properties(MetalAtlas.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 else()
 	target_sources(mikantap_codec PRIVATE
 		AvDecoder.cpp
 		AvEncoder.cpp
 		GlAtlas.cpp
+		NvencEncoder.cpp
 	)
 endif()
 
@@ -39,6 +49,17 @@ target_link_libraries(mikantap_codec PUBLIC mikantap_transport)
 if(WIN32)
 	target_compile_definitions(mikantap_codec PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
 	target_link_libraries(mikantap_codec PUBLIC mfplat mfuuid mf wmcodecdspuuid strmiids ole32 d3d11 d3dcompiler dxgi)
+elseif(APPLE)
+	# Frameworks of the system, so nothing is carried for them
+	target_link_libraries(mikantap_codec PUBLIC
+		"-framework VideoToolbox"
+		"-framework CoreMedia"
+		"-framework CoreVideo"
+		"-framework CoreFoundation"
+		"-framework Foundation"
+		"-framework IOSurface"
+		"-framework Metal"
+	)
 else()
 	# The system's FFmpeg libraries, which carry x264, the VAAPI encoder and the
 	# H.264 decoder
