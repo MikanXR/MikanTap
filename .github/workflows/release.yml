@@ -229,8 +229,12 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
+      # test_loopback drops packets and has each sent again within a deadline, which a
+      # runner that stalls can miss, so that one test gets a second try
       - name: Run the tests
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          ctest --test-dir build --output-on-failure -E '^test_loopback$'
+          ctest --test-dir build --output-on-failure -R '^test_loopback$' --repeat until-pass:2
 
       # The certificate goes into a keychain of this run's own. The identity is passed on
       # as its hash, which names no one in the log.

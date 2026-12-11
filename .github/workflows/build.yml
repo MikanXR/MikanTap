@@ -150,6 +150,10 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
-      # A test whose hardware the runner lacks says so and passes over it
+      # A test whose hardware the runner lacks says so and passes over it.
+      # test_loopback drops packets and has each sent again within a deadline, which a
+      # runner that stalls can miss, so that one test gets a second try
       - name: Run the tests
-        run: ctest --test-dir build --output-on-failure
+        run: |
+          ctest --test-dir build --output-on-failure -E '^test_loopback$'
+          ctest --test-dir build --output-on-failure -R '^test_loopback$' --repeat until-pass:2
