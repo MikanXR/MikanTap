@@ -189,13 +189,13 @@ It writes `dist/MikanTap_<version>_Win64.zip`. The zip is an allowlist: the two 
 
 ## The MikanTap app
 
-MikanTap runs on the machine that makes the picture. It reads one Spout2 sender with alpha and sends it to a MikanXR editor on another machine. There the picture is the texture of a Remote Spout Texture Source, which a color node in a compositor graph shows like any Spout source.
+MikanTap runs on the machine that makes the picture. It reads one Spout2 sender with alpha and sends it to a MikanXR editor on another machine. There the picture is the texture of a Remote Shared Texture Source, which a color node in a compositor graph shows like any Spout source. Editors through `v2026.12.08` name it Remote Spout Texture Source.
 
 ```
 build\app\Release\MikanTap.exe
 ```
 
-1. In the editor, add a Remote Spout Texture Source from the Sources folder and press Invite in its panel. It shows a lobby code.
+1. In the editor, add a Remote Shared Texture Source from the Sources folder and press Invite in its panel. It shows a lobby code.
 2. In MikanTap, type the lobby code, pick the Spout sender, and press Connect.
 3. Accept the client in the editor when it asks.
 

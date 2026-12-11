@@ -78,7 +78,7 @@ build/tools/taptest/taptest bench --encoder soft --size 1920x2160 --atlas --pace
 
 ## 5. Send a test picture to the editor
 
-In the editor on the Windows PC, add a Remote Spout Texture Source, press Invite, and read the lobby code. On the Steam Machine, in two terminals inside the container:
+In the editor on the Windows PC, add a Remote Shared Texture Source (Remote Spout Texture Source in editors through `v2026.12.08`), press Invite, and read the lobby code. On the Steam Machine, in two terminals inside the container:
 
 ```
 build/tools/pwpattern/pwpattern

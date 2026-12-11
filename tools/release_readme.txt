@@ -11,7 +11,8 @@ anyway.
 
 To send a picture:
 
-  1. The person at the editor adds a Remote Spout Texture Source and presses
+  1. The person at the editor adds a Remote Shared Texture Source (named
+     Remote Spout Texture Source in editors through v2026.12.08) and presses
      Invite. They give you the lobby code it shows.
   2. In MikanTap, type the lobby code, pick your Spout sender, and press
      Connect.
@@ -44,7 +45,7 @@ client that can be told one.
 
 Sending a Mikan client needs a MikanXR editor with the Remote Client Texture
 Source, which is one newer than v2026.12.08. Sending a Spout sender works with
-that editor and the ones before it that have the Remote Spout Texture Source.
+that editor and the ones before it back to v2026.12.07.
 
 The Status panel shows the link, the encoder and the capture. The Picture panel
 shows what is sent. Drag a panel's tab out of the window to give it a window of

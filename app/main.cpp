@@ -8,7 +8,7 @@
 #include <string>
 
 // MikanTap: reads one sender and sends its pictures to a MikanXR editor on
-// another machine, where they are the texture of a Remote Spout source. A
+// another machine, where they are the texture of a Remote Shared source. A
 // sender is a Spout2 sender on Windows and a PipeWire video node on Linux.
 //
 // With no arguments it opens a window. --headless runs it from a console.
