@@ -33,7 +33,8 @@ enum class GpuAdapter
 // pass and the encoder. On Windows it is a Direct3D 11 device and its context,
 // protected for use from more than one thread, since an encoder works on it
 // from its own. On Linux it is an OpenGL context on an EGL device with no
-// window, which one thread at a time holds through a GpuScope.
+// window, which one thread at a time holds through a GpuScope. On macOS it is
+// a Metal device and a command queue on it, which any thread may use.
 class GpuContext
 {
 public:
@@ -47,6 +48,13 @@ public:
 #ifdef _WIN32
 	virtual ID3D11Device* getDevice() const= 0;
 	virtual ID3D11DeviceContext* getContext() const= 0;
+#elif defined(__APPLE__)
+	GpuDevice* getDevice() { return this; }
+
+	// The id<MTLDevice>, and an id<MTLCommandQueue> on it. Both are the
+	// context's own.
+	virtual void* getMetalDevice() const= 0;
+	virtual void* getMetalQueue() const= 0;
 #else
 	// The context on the card of this maker, by its PCI vendor id, where
 	// create() takes the best there is. For a caller that must be on the card
@@ -69,7 +77,7 @@ public:
 #endif
 };
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 // Holds a GpuContext for this thread for as long as it lives
 class GpuScope
 {

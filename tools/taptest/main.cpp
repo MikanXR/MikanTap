@@ -36,6 +36,8 @@ void printUsage()
 				"  --video real|synthetic         what join sends and host expects, default synthetic\n"
 #ifdef _WIN32
 				"  --encoder <name>               mf-soft, mf-nvidia, mf-amd, mf-intel or nvenc, default mf-soft\n"
+#elif defined(__APPLE__)
+				"  --encoder <name>               vt or vt-soft, default vt-soft\n"
 #else
 				"  --encoder <name>               soft, vaapi or nvenc, default soft\n"
 #endif

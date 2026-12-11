@@ -2,7 +2,7 @@
 #include "H264Bitstream.h"
 #include "VideoCodec.h"
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 #include "GlCommon.h"
 #include "GpuAtlas.h"
 #endif
@@ -20,6 +20,7 @@
 // change of bitrate, and the picture is the one that went in. An encoder this
 // machine has no hardware for is passed over. On Linux the hardware encoders
 // are tried again with each frame given as a texture on the encoder's card.
+// On macOS the encoders are VideoToolbox's, on the card and on the processor.
 
 namespace
 {
@@ -105,7 +106,7 @@ void testEncoder(const std::string& name, const std::string& rateMode, bool isRe
 	settings.bitrateKbps= 4000;
 	settings.rateMode= rateMode;
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 	// The card outlives the encoder that is opened on it.
 	std::unique_ptr<mikantap::GpuContext> card;
 	mikantap::GpuTexture texture;
@@ -154,7 +155,7 @@ void testEncoder(const std::string& name, const std::string& rateMode, bool isRe
 
 	std::printf("  %s\n", encoder->describe().c_str());
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 	CHECK(!card || encoder->takesTextures());
 #endif
 
@@ -194,7 +195,7 @@ void testEncoder(const std::string& name, const std::string& rateMode, bool isRe
 
 		bool isEncoded= false;
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 		if (card && encoder->takesTextures())
 		{
 			{
@@ -275,7 +276,7 @@ void testEncoder(const std::string& name, const std::string& rateMode, bool isRe
 	CHECK(hasKeyframeAfterRequest);
 	CHECK(worstDifference < 6.0);
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 	if (card)
 	{
 		// The encoder goes before the texture it may have been reading.
@@ -298,6 +299,10 @@ int main()
 	testEncoder("mf-nvidia", "cbr", false);
 	testEncoder("mf-amd", "pcvbr", false);
 	testEncoder("mf-intel", "cbr", false);
+#elif defined(__APPLE__)
+	testEncoder("vt", "cbr", false);
+	testEncoder("vt", "vbr", false);
+	// lowdelay is left out: it drops frames, and every frame is looked for here.
 #else
 	testEncoder("nvenc", "cbr", false);
 	testEncoder("vaapi", "cbr", false);

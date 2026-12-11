@@ -152,8 +152,8 @@ struct TapSenderStats
 	// Why no encoder could be opened. Empty when one is open.
 	std::string encoderError;
 	double encodeMs= 0.0;
-	// How many pictures were encoded for sending, and the frame index the last
-	// of them goes out under. A submit that leaves the count as it was sent
+	// How many pictures were encoded and sent, and the frame index the last of
+	// them went out under. A submit that leaves the count as it was sent
 	// nothing.
 	uint64_t framesEncoded= 0;
 	uint32_t lastFrameIndex= 0;

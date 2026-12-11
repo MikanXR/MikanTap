@@ -65,7 +65,7 @@ add_subdirectory(codec)
 
 # PipeWire, which is how programs on Linux share pictures. The app reads its
 # senders through it and the test sender publishes through it.
-if(NOT WIN32)
+if(UNIX AND NOT APPLE)
 	find_package(PkgConfig REQUIRED)
 	pkg_check_modules(MIKANTAP_PIPEWIRE IMPORTED_TARGET GLOBAL libpipewire-0.3)
 endif()

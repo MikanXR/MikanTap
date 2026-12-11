@@ -38,7 +38,9 @@ mikantap_add_test(test_tap_video mikantap_codec mikantap_testpicture)
 mikantap_add_test(test_encoders mikantap_codec)
 
 # Runs the atlas pass on a graphics card, or on a software rasterizer where there is none
-mikantap_add_test(test_gpu_atlas mikantap_codec)
+if(NOT APPLE)
+	mikantap_add_test(test_gpu_atlas mikantap_codec)
+endif()
 
 # The stand-in for the editor is the app's, built here with the app's JSON library
 mikantap_add_test(test_client_proxy)
