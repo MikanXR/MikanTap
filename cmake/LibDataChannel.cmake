@@ -13,6 +13,16 @@ set(MIKANTAP_LIBDATACHANNEL_TAG v0.25.0)
 set(MIKANTAP_LIBDATACHANNEL_DIR "" CACHE PATH
 	"The lib/cmake/LibDataChannel folder of a libdatachannel package, in place of the one under deps/")
 
+# What links libdatachannel names it by this. On macOS it is the static
+# library, so neither the app bundle nor a tool has a library to carry. It is
+# set ahead of the return below, since a project that brings its own target
+# still has these libraries link it.
+if(APPLE)
+	set(MIKANTAP_LIBDATACHANNEL_TARGET LibDataChannel::LibDataChannelStatic)
+else()
+	set(MIKANTAP_LIBDATACHANNEL_TARGET LibDataChannel::LibDataChannel)
+endif()
+
 if(TARGET LibDataChannel::LibDataChannel)
 	return()
 endif()
@@ -74,18 +84,21 @@ else()
 	set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
 	set(NO_TESTS ON CACHE BOOL "" FORCE)
 
+	# Only what these libraries link is built, and nothing of libdatachannel's is
+	# installed: a project that takes this one in would otherwise find
+	# libdatachannel's headers and libraries in its own install. A CMake older than
+	# 3.28 has no word for that and builds and installs all of it.
+	set(_ldc_exclude "")
+
+	if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+		set(_ldc_exclude EXCLUDE_FROM_ALL)
+	endif()
+
 	FetchContent_Declare(libdatachannel
 		GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
 		GIT_TAG ${MIKANTAP_LIBDATACHANNEL_TAG}
 		GIT_SUBMODULES_RECURSE ON
+		${_ldc_exclude}
 	)
 	FetchContent_MakeAvailable(libdatachannel)
-endif()
-
-# What links libdatachannel names it by this. On macOS it is the static
-# library, so neither the app bundle nor a tool has a library to carry.
-if(APPLE)
-	set(MIKANTAP_LIBDATACHANNEL_TARGET LibDataChannel::LibDataChannelStatic)
-else()
-	set(MIKANTAP_LIBDATACHANNEL_TARGET LibDataChannel::LibDataChannel)
 endif()
